@@ -305,7 +305,9 @@ async function readClaudePlugins({ dir, config, env, settings, items, tryRead })
   const file = path.join(env.CLAUDE_CODE_PLUGIN_CACHE_DIR || path.join(config, "plugins"), "installed_plugins.json");
   const installed = await tryRead(file, "user", () => readJson(file));
   if (!installed?.plugins || typeof installed.plugins !== "object") return;
-  const enabled = {};
+  // Without a parent of its own: a plugin named "__proto__" in a settings file is one more name there, and
+  // "constructor" is not found in what every object has.
+  const enabled = Object.create(null);
   for (const s of settings) if (s.data.enabledPlugins && typeof s.data.enabledPlugins === "object") Object.assign(enabled, s.data.enabledPlugins);
   for (const [id, installs] of Object.entries(installed.plugins).slice(0, MAX_ENTRIES)) {
     if (enabled[id] !== true) continue;

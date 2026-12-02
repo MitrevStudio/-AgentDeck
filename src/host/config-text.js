@@ -49,6 +49,9 @@ function parseToml(text) {
   const s = String(text).replace(/^﻿/, "").replace(/\r\n/g, "\n");
   const root = {};
   let table = root, i = 0, line = 1;
+  // A key is whatever the file says, "__proto__" and "constructor" included: a table is read by its own members alone
+  // and written by defining them, so no name reaches what every object inherits.
+  const put = (o, k, v) => { Object.defineProperty(o, k, { value: v, writable: true, enumerable: true, configurable: true }); return v; };
   const fail = what => { throw new SyntaxError(`${what} (line ${line})`); };
   const peek = () => s[i];
   function skipBlank(newlines) {
@@ -98,7 +101,7 @@ function parseToml(text) {
       if (c === "\\" && q === '"') {
         const e = s[i + 1];
         const simple = { b: "\b", t: "\t", n: "\n", f: "\f", r: "\r", '"': '"', "\\": "\\" };
-        if (e in simple) { v += simple[e]; i += 2; continue; }
+        if (e !== undefined && Object.hasOwn(simple, e)) { v += simple[e]; i += 2; continue; }
         if (e === "u" || e === "U") {
           const n = e === "u" ? 4 : 8, hex = s.slice(i + 2, i + 2 + n);
           if (!/^[0-9a-fA-F]+$/.test(hex) || hex.length !== n) fail("Bad escape");
@@ -167,15 +170,15 @@ function parseToml(text) {
     parts.forEach((p, n) => {
       const last = n === parts.length - 1;
       if (last && arrayLast) {
-        if (at[p] === undefined) at[p] = [];
-        if (!Array.isArray(at[p])) fail(`${p} is not an array of tables`);
+        const list = Object.hasOwn(at, p) ? at[p] : put(at, p, []);
+        if (!Array.isArray(list)) fail(`${p} is not an array of tables`);
         const t = {};
-        at[p].push(t);
+        list.push(t);
         at = t;
         return;
       }
-      if (at[p] === undefined) at[p] = {};
-      at = Array.isArray(at[p]) ? at[p][at[p].length - 1] : at[p];
+      const next = Object.hasOwn(at, p) ? at[p] : put(at, p, {});
+      at = Array.isArray(next) ? next[next.length - 1] : next;
       if (typeof at !== "object" || at === null) fail(`${p} is not a table`);
     });
     return at;
@@ -184,7 +187,7 @@ function parseToml(text) {
     const target = descend(obj, parts.slice(0, -1), false);
     const k = parts[parts.length - 1];
     if (Object.hasOwn(target, k)) fail(`${k} is set twice`);
-    target[k] = v;
+    put(target, k, v);
   }
   for (;;) {
     skipBlank(true);
@@ -231,7 +234,8 @@ function parseFrontMatter(text) {
     } else if ((v.startsWith('"') && v.endsWith('"') && v.length > 1)) {
       try { v = JSON.parse(v); } catch { v = v.slice(1, -1); }
     } else if (v.startsWith("'") && v.endsWith("'") && v.length > 1) v = v.slice(1, -1).replace(/''/g, "'");
-    out[m[1]] = v;
+    // Defined, not assigned: a line named __proto__ is a value like any other.
+    Object.defineProperty(out, m[1], { value: v, writable: true, enumerable: true, configurable: true });
   }
   return out;
 }

@@ -236,6 +236,56 @@ test("The readers: TOML, JSONC, front matter", () => {
   assert.equal(parseFrontMatter("no front matter"), null);
 });
 
+test("A key named __proto__, constructor or toString is a plain key of its table", async () => {
+  const before = Reflect.ownKeys(Object.prototype).length;
+  const clean = () => {
+    assert.equal(({}).polluted, undefined);
+    assert.equal(({}).error, undefined);
+    assert.equal(Reflect.ownKeys(Object.prototype).length, before, "Object.prototype has no new member");
+  };
+  const header = parseToml('[__proto__]\npolluted = "yes"\nerror = "x"\n');
+  assert.equal(Object.getOwnPropertyDescriptor(header, "__proto__").value.polluted, "yes");
+  assert.equal(Object.getPrototypeOf(header), Object.prototype);
+  clean();
+  const dotted = parseToml('__proto__.polluted = "yes"\na.__proto__.polluted = "yes"\n');
+  assert.equal(Object.getOwnPropertyDescriptor(dotted, "__proto__").value.polluted, "yes");
+  assert.equal(Object.getOwnPropertyDescriptor(dotted.a, "__proto__").value.polluted, "yes");
+  clean();
+  const inline = parseToml('t = { __proto__ = { polluted = "yes" }, __proto__.error = "x" }\nu = { __proto__.polluted = "yes" }\n[[__proto__.list]]\npolluted = "yes"\n');
+  assert.deepEqual(Object.keys(inline.t), ["__proto__"]);
+  assert.equal(Object.getOwnPropertyDescriptor(inline.t, "__proto__").value.error, "x");
+  assert.equal(Object.getPrototypeOf(inline.t), Object.prototype);
+  assert.equal(inline.t.polluted, undefined);
+  assert.equal(Object.getOwnPropertyDescriptor(inline.u, "__proto__").value.polluted, "yes");
+  assert.equal(Object.getOwnPropertyDescriptor(inline, "__proto__").value.list[0].polluted, "yes");
+  clean();
+  // Names every object inherits are keys too, as a value and as a table.
+  const names = parseToml('constructor = 1\ntoString = "text"\n[hasOwnProperty]\nx = 1\n[valueOf.inner]\ny = 2\n[[isPrototypeOf]]\nz = 3\n');
+  assert.deepEqual(Object.keys(names), ["constructor", "toString", "hasOwnProperty", "valueOf", "isPrototypeOf"]);
+  assert.deepEqual([names.constructor, names.toString, names.hasOwnProperty.x, names.valueOf.inner.y, names.isPrototypeOf[0].z], [1, "text", 1, 2, 3]);
+  assert.throws(() => parseToml("constructor = 1\nconstructor = 2\n"), SyntaxError);
+  clean();
+  const fm = parseFrontMatter("---\n__proto__: kept\nconstructor: also\n---\n");
+  assert.deepEqual(Object.keys(fm), ["__proto__", "constructor"]);
+  assert.equal(Object.getOwnPropertyDescriptor(fm, "__proto__").value, "kept");
+  assert.equal(Object.getOwnPropertyDescriptor(parseJsonc('{ "__proto__": { "polluted": "yes" }, }'), "__proto__").value.polluted, "yes");
+  clean();
+
+  // A project whose files use such names is read like any other.
+  const odd = path.join(temp, "odd-home"), folder = path.join(odd, "odd-project");
+  write(path.join(folder, ".codex", "config.toml"), '[__proto__]\nerror = "x"\npolluted = "yes"\n\n[mcp_servers.__proto__]\ncommand = "proto-server"\n\n[mcp_servers.constructor]\ncommand = "ctor-server"\n\n[hooks.__proto__]\npolluted = "yes"\n');
+  write(path.join(folder, ".claude", "settings.json"), '{ "enabledPlugins": { "__proto__": { "odd@market": true }, "constructor": true } }');
+  write(path.join(odd, ".claude", "plugins", "installed_plugins.json"), { version: 2, plugins: { "odd@market": [{ scope: "user", installPath: path.join(odd, "nowhere") }], constructor: [{ scope: "user", installPath: path.join(odd, "nowhere") }] } });
+  const r = await readAgentSetup(folder, { home: odd, env, platform: "win32" });
+  clean();
+  const codex = agentOf(r, "Codex"), cAll = [...codex.project, ...codex.global];
+  assert.deepEqual(cAll.filter(i => i.kind === "error"), []);
+  assert.equal(find(cAll, "mcp", "__proto__").command, "proto-server");
+  assert.equal(find(cAll, "mcp", "constructor").command, "ctor-server");
+  const claude = agentOf(r, "Claude"), plugins = [...claude.project, ...claude.global].filter(i => i.kind === "plugin");
+  assert.deepEqual(plugins.map(i => i.name), ["constructor"], "a plugin is on only where a settings file names it");
+});
+
 test("Mesh: agentSetup.get answers for a folder of the host, and refuses a relative one", async () => {
   const { createServed } = require("../src/mesh/serve");
   const host = Object.assign(new EventEmitter(), { home, sessions: {}, terminals: {}, launch: {}, git: {}, setup: {} });
