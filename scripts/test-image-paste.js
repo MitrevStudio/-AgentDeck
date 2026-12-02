@@ -21,7 +21,7 @@ const ctx = vm.createContext({
   getComputedStyle: () => ({ getPropertyValue: () => '' }),
   Terminal: class {
     constructor(options) { this.options = options; this.unicode = { activeVersion: '6' }; this.parser = { registerOscHandler() {} }; }
-    loadAddon() {} open() {} attachCustomKeyEventHandler() {} onData() {} focus() {}
+    loadAddon() {} open() {} attachCustomKeyEventHandler() {} onData() {} registerLinkProvider() {} focus() {}
     paste(value) { pasted.push(value); }
   },
   FitAddon: { FitAddon: class {} },

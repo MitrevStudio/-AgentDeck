@@ -15,7 +15,9 @@
 //
 // The app's node is paired with H and OLD directly over 127.0.0.1 before it starts (as Settings -> Computers does).
 //
-// Checked, on the real page with real clicks and keys: a remote pane has the Files button and a local one not; the
+// Checked, on the real page with real clicks and keys: a remote pane has the Files button and a local one not; a
+// picture's name in the text of H's terminal is clicked and the picture is shown, read from H, found in the worktree
+// and under the folder the lines around name, and one that is not there is said so; the
 // panes say which computer each is ("This computer" with the app's name, "Remote" with H's) and start in Downloads and
 // in the terminal's folder; a multi-megabyte file downloaded with a double click, byte for byte, into a name that is
 // taken ("name (2)", the file that had the name untouched); the queue row says "H → this computer"; a folder tree (an
@@ -141,6 +143,13 @@ const until = async (test, what, ms = 20000, step = 50) => {
   }
 };
 const say = line => console.log(`  ${line}`);
+// A real picture of w x h grey pixels (PNG: 8 bits a pixel, no filter).
+function png(w, h) {
+  const crc = buf => { let c = ~0; for (const b of buf) { c ^= b; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); } return ~c >>> 0; };
+  const chunk = (type, data) => { const body = Buffer.concat([Buffer.from(type), data]), out = Buffer.alloc(body.length + 8); out.writeUInt32BE(data.length); body.copy(out, 4); out.writeUInt32BE(crc(body), body.length + 4); return out; };
+  const head = Buffer.alloc(13); head.writeUInt32BE(w); head.writeUInt32BE(h, 4); head[8] = 8;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", require("node:zlib").deflateSync(Buffer.alloc(h * (w + 1), 128))), chunk("IEND", Buffer.alloc(0))]);
+}
 const J = JSON.stringify;
 
 // ---------- files on disk ----------
@@ -402,7 +411,12 @@ async function main() {
   await sleep(300);
   fs.writeFileSync(path.join(profile, "settings.json"), JSON.stringify({ ui: { language: LANG, autoUpdate: false }, edgeHandle: { show: false }, notify: { on: false } }));
   const idle = path.join(root, "idle.js");
-  fs.writeFileSync(idle, "console.log('shop-api shell ready'); setInterval(() => {}, 1e9);\n");
+  // What an agent says of its pictures: the folder once, then the files alone - one that is there and one that is
+  // not - and, further down, the worktree it works in, which is not the terminal's folder.
+  const hWorktree = path.join(root, "h-worktree");
+  const lines = ["shop-api shell ready", "The pictures are in shots/qa/:", "- h-proof.png", "- h-gone.png", "", `The change is not committed yet, in ${hWorktree}, and the server runs.`];
+  fs.writeFileSync(idle, `console.log(${JSON.stringify(lines.join("\n"))}); setInterval(() => {}, 1e9);\n`);
+  write(path.join(hWorktree, "shots", "qa", "h-proof.png"), png(7, 3));
   const idleCmd = [process.execPath, idle];
   const tH = await host.terminals.open({ cwd: hProject, commandLine: idleCmd.map(x => `"${x}"`).join(" "), argv: idleCmd, title: "shop-api shell", owner: "", env: process.env });
   stops.push(async () => { for (const x of host.terminals.getTabs()) try { await host.terminals.close(x.id); } catch {} });
@@ -433,6 +447,27 @@ async function main() {
   await until(() => app.ev(`Boolean(${filesBtn(tH)})`), "H's pane has the Files button");
   assert.equal(await app.ev(`${filesBtn(tH)}.getAttribute("aria-label")`), await u.t("files.button", { name: "H-FILES" }));
   say("the Files button: on the pane of H's terminal, not on the local one");
+
+  // ---------- 1b. a picture's path in a terminal's text ----------
+  // A click on the file's name in H's terminal: found on H in the worktree and under the folder the lines around name, read from H, shown here.
+  const textAt = (term, text, word) => app.ev(`(() => { const d = [...${paneSel(term)}.querySelectorAll(".xterm-rows > div")].find(d => d.innerText.trim() === ${J(text)}); if (!d) return null;
+    const b = d.getBoundingClientRect(), w = [...d.querySelectorAll("span")].reduce((n, x) => n + x.getBoundingClientRect().width, 0) / d.innerText.length;
+    return { x: Math.round(b.left + w * (d.innerText.indexOf(${J(word)}) + 2)), y: Math.round(b.top + b.height / 2) }; })()`);
+  const clickText = async (term, text, word) => {
+    const at = await until(() => textAt(term, text, word), `"${text}" is in the terminal`, 20000, 200);
+    for (const type of ["mouseMove", "mouseDown", "mouseUp"]) { await app.send("mouse", { events: [{ type, x: at.x, y: at.y, button: "left", clickCount: 1 }] }); await sleep(60); }
+  };
+  await clickText(tH, "- h-proof.png", "h-proof");
+  const picture = await until(() => app.ev(`(() => { const d = document.querySelector("#filesPreview"), img = d?.querySelector(".fpv-body.image img"); return d?.open && img?.naturalWidth ? { title: d.querySelector("h2").textContent, w: img.naturalWidth, h: img.naturalHeight } : null; })()`), "the picture named in H's terminal opens", 20000, 100);
+  assert.deepEqual(picture, { title: "h-proof.png · H-FILES", w: 7, h: 3 }, "it is H's picture, found in the worktree and the folder the terminal named");
+  const shotPicture = await u.shot("00-terminal-picture");
+  await u.keys("", "Escape");
+  await until(async () => !(await app.ev(`document.querySelector("#filesPreview")?.open`)), "Escape closes the picture");
+  await clickText(tH, "- h-gone.png", "h-gone");
+  const gone = await u.t("term.imageMissing", { name: "h-gone.png", computer: "H-FILES" });
+  await until(async () => (await app.ev(`document.getElementById("toasts").innerText`)).includes(gone), "a picture that is not there is said so, with the computer's name");
+  assert.equal(await app.ev(`Boolean(document.querySelector("#filesPreview")?.open)`), false, "and nothing opens");
+  say(`a picture's path in H's terminal: a click shows it from H (${shotPicture}); one that is not there is said so`);
 
   // ---------- 2. the dialog: which computer is which ----------
   await u.click(filesBtn(tH), "the Files button");

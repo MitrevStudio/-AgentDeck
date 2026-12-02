@@ -129,6 +129,84 @@ async function attachView(id, view) {
   view.queue.forEach(chunk => writeAfter(view, chunk.data, chunk.end, chunk.replay === true));
   view.queue = [];
 }
+// A picture's path in a terminal's text is a link (term-links.js): a click shows the picture, read from the computer
+// the terminal runs on - this one or another - in the dialog of "Files" (files-ui.js previewFile). The path is seldom
+// whole, so the lines around it say where else to look (imageCandidates), and that computer is asked which of the
+// few paths is a file. A path the program's own interface broke over two rows is not one line to xterm, and is no link.
+const IMAGE_ROWS = 20;                    // rows one wrapped line may take here
+const IMAGE_NEAR = { above: 40, below: 15 };
+// Paths that are certainly not there; any other answer (offline, a computer without "Files") is said as it is.
+const IMAGE_ABSENT = new Set(["fileMissing", "notFile", "notFolder", "folderNotAbsolute", "invalidData", "networkPath", "fileDenied"]);
+let termImageAsk = 0;                     // the picture asked for last: an answer to an earlier click shows nothing
+// The line the buffer's row `row` (from 0) is part of: its text, and for each character the row and the columns of
+// its cell (a wide character takes two, so the text's offsets are not columns).
+function readTermLine(term, row) {
+  const buf = term.buffer.active;
+  let first = row, last = row;
+  while (first > 0 && row - first < IMAGE_ROWS && buf.getLine(first)?.isWrapped) first--;
+  while (last - row < IMAGE_ROWS && buf.getLine(last + 1)?.isWrapped) last++;
+  let text = "";
+  const cells = [];
+  for (let r = first; r <= last; r++) {
+    const line = buf.getLine(r);
+    for (let x = 0; line && x < line.length; x++) {
+      const cell = line.getCell(x), width = cell?.getWidth();
+      if (!width) continue;
+      const chars = cell.getChars() || " ";
+      text += chars;
+      for (let i = 0; i < chars.length; i++) cells.push({ x: x + 1, end: x + width, y: r + 1 });
+    }
+  }
+  return { text, cells, first, last };
+}
+// The lines around the rows first..last, the nearest first. A line the terminal wrapped is one line here too: a long
+// path that goes on in the next row is a whole path.
+function readTermNear(term, first, last) {
+  const buf = term.buffer.active, lines = [];
+  let from = Math.max(0, first - IMAGE_NEAR.above);
+  for (let n = 0; from > 0 && n < IMAGE_ROWS && buf.getLine(from)?.isWrapped; n++) from--;
+  for (let r = from; r <= last + IMAGE_NEAR.below + IMAGE_ROWS; r++) {
+    const line = buf.getLine(r);
+    if (!line) break;
+    const more = Boolean(buf.getLine(r + 1)?.isWrapped), text = line.translateToString(!more);
+    if (line.isWrapped && lines.length) lines.at(-1).text += text;
+    else if (r > last + IMAGE_NEAR.below) break;
+    else lines.push({ text, row: r });
+  }
+  const away = l => (l.row < first ? first - l.row : l.row - last);
+  return lines.filter(l => (l.row < first || l.row > last) && l.text.trim()).sort((a, b) => away(a) - away(b)).map(l => l.text);
+}
+function watchImagePaths(term, id) {
+  term.registerLinkProvider({
+    provideLinks(y, done) {
+      const line = readTermLine(term, y - 1);
+      const links = findImagePaths(line.text).map(found => {
+        const a = line.cells[found.start], b = line.cells[found.end - 1];
+        return a && b && a.y <= y && b.y >= y ? {
+          text: found.path,
+          range: { start: { x: a.x, y: a.y }, end: { x: b.end, y: b.y } },
+          // A plain click, not the end of a selection that began and ended on the path (it is copied, as any).
+          activate: e => { if (e.button === 0 && !term.hasSelection()) openTermImage(id, found.path, readTermNear(term, line.first, line.last)); }
+        } : null;
+      }).filter(Boolean);
+      done(links.length ? links : undefined);
+    }
+  });
+}
+async function openTermImage(id, file, near) {
+  const x = getTerminal(id);
+  if (!x || !isImagePath(file)) return;
+  const node = x.node || "", computer = node ? nodeNameOf(node) : t("term.thisComputer"), ask = ++termImageAsk;
+  const paths = imageCandidates(file, x.cwd || "", near);
+  const answers = await Promise.all(paths.map(p => window.files.call(node, "stat", { path: p })));
+  if (ask !== termImageAsk || !termViews.has(id)) return;
+  const at = answers.findIndex(r => r.value && !r.value.dir);
+  // The path that was asked about, never one the answer names: only a picture is read, whatever that computer says.
+  if (at >= 0) return previewFile({ node, computer, path: paths[at], name: file.split(/[\\/]/).pop() });
+  const failed = answers.find(r => r.error && !IMAGE_ABSENT.has(r.error));
+  if (failed) return filesFailed({ name: computer }, failed);
+  toast(t("term.imageMissing", { name: file, computer }), true);
+}
 function createTermView(id) {
   const host = document.createElement("div");
   host.className = "term-host";
@@ -151,6 +229,7 @@ function createTermView(id) {
   term.open(host);
   term.attachCustomKeyEventHandler(e => handleTermKey(term, e, id));
   term.onData(d => window.terminals.input(id, d));
+  watchImagePaths(term, id);
   // OSC 52: a program sets the clipboard. Agents (Claude Code, Codex, OpenCode) turn mouse reporting on, so a drag is
   // theirs, not xterm's: they select themselves and send the text this way ("copied to clipboard"). Only writes - a
   // query ("?") is not answered, so a program cannot read the clipboard.

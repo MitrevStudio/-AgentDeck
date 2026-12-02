@@ -549,8 +549,12 @@ const previewBox = () => $("filesPreview") || (() => {
 })();
 // The file is read whole before it shows, which takes a while for a picture over a relay: the dialog opens at once and
 // says it waits. s: a snap of one file.
-async function previewEntry(s) {
-  const e = s.items[0], d = previewBox(), body = d.querySelector(".fpv-body"), ask = ++filesPreviewAsk;
+const previewEntry = s => previewFile({ node: s.node, computer: s.computer, path: s.items[0].path, name: s.items[0].name });
+// One file of a computer ("" this one), by its whole path there: also a picture a terminal's text names
+// (workspace-ui.js openTermImage), with the dialog of "Files" closed.
+async function previewFile(e) {
+  const s = { node: e.node, computer: e.computer, pane: { name: e.computer } };
+  const d = previewBox(), body = d.querySelector(".fpv-body"), ask = ++filesPreviewAsk;
   d.querySelector("h2").textContent = `${e.name} · ${s.computer}`;
   d.classList.add("loading");
   body.className = "fpv-body wait";
