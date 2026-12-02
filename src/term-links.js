@@ -7,9 +7,14 @@
 // So a path that is not whole is tried in the terminal's folder first, and then with the folders the lines around it
 // name - the nearest first, and only a few: each try is a question to that computer.
 const TERM_IMAGE_EXT = "png|jpe?g|gif|webp|bmp";
-const TERM_IMAGE_END = String.raw`(?=$|[\s"'\`<>|)\]},;:!?]|\.(?:\s|$))`;
-// In quotes with blanks inside, or bare up to a blank, a quote or a bracket.
-const TERM_IMAGE_RE = new RegExp(String.raw`"([^"]+\.(?:${TERM_IMAGE_EXT}))"|'([^']+\.(?:${TERM_IMAGE_EXT}))'|([^\s"'\`<>|*?()\[\]{}]+\.(?:${TERM_IMAGE_EXT}))${TERM_IMAGE_END}`, "gi");
+// Where a picture's extension stands in a word; what follows it decides whether the path ends there.
+const TERM_IMAGE_AT = new RegExp(String.raw`\.(?:${TERM_IMAGE_EXT})`, "gi");
+// What stands in quotes, or a word up to a blank or a quote. Every hovered row goes through this, so a line is read
+// once: no part of it is tried again from each of its characters.
+const TERM_IMAGE_SPAN = /"([^"]*)"|'([^']*)'|[^\s"'`<>|]+/g;
+// The parts of a word that may be a path each: brackets, "*", "?", "," and ";" stand between them.
+const TERM_IMAGE_PIECE = /[^*?()[\]{},;]+/g;
+const TERM_PATH_MAX = 1024;  // a longer word is no path, whatever it ends with
 // A word of a line, or what stands in quotes: a folder's path with blanks in it is written so ("D:\My Projects\app").
 const TERM_PATH_WORD = /"([^"]+)"|'([^']+)'|[^\s"'`<>|*?()[\]{},;]+/g;
 const TERM_CANDIDATES = 8;   // whole paths asked about for one click
@@ -20,22 +25,68 @@ const isImagePath = p => new RegExp(String.raw`\.(?:${TERM_IMAGE_EXT})$`, "i").t
 const isWholePath = p => /^(?:[A-Za-z]:[\\/]|\/|~(?:[\\/]|$))/.test(p);
 const isUrl = p => /^[a-z][a-z0-9+.-]*:\/\//i.test(p);
 
+// Where a web address starts in a word (-1: nowhere). What follows to the word's end is the address's own - its
+// folders, its "?name=shot.png" - and no file of the terminal's computer. A file: address is a path, and is none.
+function webAddressAt(word) {
+  const www = word.search(/(?:^|[([{=,;:@])www\./i), at = word.indexOf("://");
+  let from = at;
+  while (from > 0 && /[A-Za-z0-9+.-]/.test(word[from - 1])) from--;
+  while (from < at && !/[A-Za-z]/.test(word[from])) from++;
+  const scheme = at > 0 && from < at && !/^file$/i.test(word.slice(from, at)) ? from : -1;
+  const host = www < 0 ? -1 : www + (/^w/i.test(word[www]) ? 0 : 1);
+  return scheme < 0 ? host : host < 0 ? scheme : Math.min(scheme, host);
+}
+
+// raw, which stands at `start` of the whole text, is a picture's path once a file: address and the "@" of a mention
+// are taken off it.
+function addImagePath(out, raw, start) {
+  let path = raw.replace(/^@/, "");
+  if (/^file:\/\//i.test(path)) {
+    // A path written as an address: "%20" is a blank, and so on for any character.
+    path = path.replace(/^file:\/\/(?:localhost)?/i, "").replace(/^\/([A-Za-z]:[\\/])/, "$1");
+    try { path = decodeURIComponent(path); } catch {}
+  } else if (isUrl(path)) return;
+  if (!path.replace(/[\\/.]/g, "").length) return;
+  out.push({ start, end: start + raw.length, path });
+}
+
+// The pictures' paths in one word, which is at base of the whole text.
+function findInWord(word, base, out) {
+  if (word.length > TERM_PATH_MAX) return;
+  const web = webAddressAt(word);
+  for (const m of (web < 0 ? word : word.slice(0, web)).matchAll(TERM_IMAGE_PIECE)) {
+    const piece = m[0];
+    // The path ends with the last extension that the piece's end, a ":" ("a.png:12:3"), a "!" or a sentence's full
+    // stop follows: "a.png.bak" and "a.pngx" are other files.
+    let end = 0, ext = 0;
+    for (const e of piece.matchAll(TERM_IMAGE_AT)) {
+      const next = e.index + e[0].length;
+      if (next === piece.length || piece[next] === ":" || piece[next] === "!" || (piece[next] === "." && next + 1 === piece.length)) { end = next; ext = e[0].length; }
+    }
+    if (!end) continue;
+    // An option's or a variable's value ("--out=shots/a.png"): the path is what follows the "=".
+    const from = isWholePath(piece) || /^@?file:\/\//i.test(piece) ? 0 : piece.lastIndexOf("=", end) + 1;
+    if (end - from > ext) addImagePath(out, piece.slice(from, end), base + m.index + from);
+  }
+}
+
+function findInText(text, base, out) {
+  for (const m of text.matchAll(TERM_IMAGE_SPAN)) {
+    const quoted = m[1] ?? m[2];
+    if (quoted === undefined) { findInWord(m[0], base + m.index, out); continue; }
+    // In quotes: one path when it reads as one (whole, from "." on, or without a blank), else the words of a
+    // sentence, as any others ("saved to shots/a.png").
+    const one = quoted.length <= TERM_PATH_MAX && isImagePath(quoted) && (isWholePath(quoted) || /^\.{1,2}[\\/]/.test(quoted) || !/\s/.test(quoted));
+    if (one && webAddressAt(quoted) < 0) addImagePath(out, quoted, base + m.index + 1);
+    else if (!one) findInText(quoted, base + m.index + 1, out);
+  }
+}
+
 // -> [{ start, end, path }]: the pictures' paths in `text`; start and end are where the path itself is (without its
 // quotes), path is it as a path (a file: address and the "@" of a mention taken off).
 function findImagePaths(text) {
   const out = [];
-  for (const m of String(text).matchAll(TERM_IMAGE_RE)) {
-    const raw = m[1] ?? m[2] ?? m[3];
-    const start = m.index + (m[3] === undefined ? 1 : 0);
-    let path = raw.replace(/^@/, "");
-    if (/^file:\/\//i.test(path)) {
-      // A path written as an address: "%20" is a blank, and so on for any character.
-      path = path.replace(/^file:\/\/(?:localhost)?/i, "").replace(/^\/([A-Za-z]:[\\/])/, "$1");
-      try { path = decodeURIComponent(path); } catch {}
-    } else if (isUrl(path)) continue;
-    if (!path.replace(/[\\/.]/g, "").length) continue;
-    out.push({ start, end: start + raw.length, path });
-  }
+  findInText(String(text), 0, out);
   return out;
 }
 
