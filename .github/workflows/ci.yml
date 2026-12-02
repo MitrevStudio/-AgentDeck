@@ -41,6 +41,7 @@ jobs:
       - run: npm run test:taskbar
       - run: npm run test:scratchpads
       - run: npm run test:agent-setup
+      - run: npm run test:session-items
       - run: npm run test:release
       - run: npm run test:taskbar-ui
       - run: npm run test:meetings-recorder

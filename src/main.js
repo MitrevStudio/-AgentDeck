@@ -832,6 +832,20 @@ function filesNode(node) {
   if (typeof node !== "string" || !computers().some(n => n.id === node)) throw new HostError("invalidData");
   return node;
 }
+// A question about a session of this computer (here) or of another one (the mesh method, with {agent, id} and more).
+async function askSession(node, agent, id, here, method, more) {
+  if (!SESSION_ID.test(text(id)) || !isAgent(agent)) throw new Error(t("errors.invalidSession"));
+  if (filesNode(node) === "") {
+    return here(sessions.get()?.sessions.find(x => x.agent === agent && x.id === id)
+      ?? { agent, id, file: agent === "Claude" ? findTranscript(id) : "" });
+  }
+  if (!links.online(node)) return { error: "offline" };
+  try { return await links.call(node, method, { agent, id, ...more }, { timeout: 30000 }); } catch (e) {
+    if (e?.code === "offline" || e?.code === "closed") return { error: "offline" };
+    if (e?.code === "unknownMethod") return { error: "update" };
+    throw e;
+  }
+}
 async function filesAnswer(work) {
   try { return { value: await work() }; } catch (e) {
     const code = e?.code === "closed" ? "offline" : typeof e?.code === "string" ? e.code : "";
@@ -1790,6 +1804,16 @@ function registerIpc() {
     const s = sessions.get()?.sessions.find(x => x.agent === agent && x.id === id)
       ?? { agent, id, file: agent === "Claude" ? findTranscript(id) : "" };
     return host.preview(s);
+  });
+  // What a session left behind, for the "Session" part of the panel on the right (host/session-items.js): its
+  // pictures, the files it wrote and the addresses named in it; node "" is this computer. -> { images, files, links }
+  // | null (nothing to read) | { error: "offline" | "update" } for another computer that is away or runs an older
+  // AgentDeck.
+  handle("session:items", (node, agent, id) => askSession(node, agent, id, s => host.items(s), "sessions.items", {}));
+  // One of those pictures as a data: address, or "" when it is no longer there.
+  handle("session:image", async (node, agent, id, key) => {
+    const r = await askSession(node, agent, id, s => host.image(s, text(key, 64)), "sessions.image", { key: text(key, 64) });
+    return r && ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(r.type) && typeof r.data === "string" ? `data:${r.type};base64,${r.data}` : "";
   });
   // Deletes a session (launch.deleteSession): a Claude or Codex transcript goes to the Recycle Bin, an OpenCode
   // session is deleted by its CLI. The windows hear about it as "data:changed".

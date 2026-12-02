@@ -44,6 +44,14 @@ const { readAgentSetup } = require("../host/agent-setup");
 // most about 100 000 characters (a few hundred kilobytes for text that is not Latin) - still quick over a mobile
 // link, which carries it through the relay in 32 KB pieces - and all but the longest answers fit whole.
 const PREVIEW_TEXT_MAX = 16000;
+const SESSION_IMAGE_MAX = 12 * 1024 * 1024; // characters of base64
+// The session a peer names by {agent, id}: the one the scan found, or - started since - a Claude session by its id.
+function sessionOf(host, p) {
+  const agent = str(p?.agent, 16), id = str(p?.id, 200);
+  if (!isAgent(agent) || !SESSION_ID.test(id)) throw new HostError("invalidSession");
+  return host.sessions.get()?.sessions.find(x => x.agent === agent && x.id === id)
+    ?? { agent, id, file: agent === "Claude" ? host.findTranscript(id) : "" };
+}
 
 const LIVE_MS = 3000;
 const GIT_SHOWN_MAX = 200; // folders in one "git.shown": more than a page can show at a time
@@ -182,6 +190,14 @@ function createServed({ host, env = async () => terminalEnv(process.env), info =
         ?? { agent, id, file: agent === "Claude" ? host.findTranscript(id) : "" };
       const textMax = Number.isInteger(p?.textMax) && p.textMax > 0 ? Math.min(p.textMax, PREVIEW_TEXT_MAX) : 0;
       return textMax ? host.preview(s, { textMax }) : host.preview(s);
+    },
+    // What a session left behind (host/session-items.js): {agent, id} -> { images, files, links }, or null when its
+    // transcript cannot be read that way; and one of those pictures, {agent, id, key} -> { type, data } or null. A
+    // picture too big for one message of the link (protocol.js MAX_TEXT) is answered as none.
+    "sessions.items": p => host.items(sessionOf(host, p)),
+    "sessions.image": async p => {
+      const r = await host.image(sessionOf(host, p), str(p?.key, 64));
+      return r && r.data.length <= SESSION_IMAGE_MAX ? r : null;
     },
     // Every terminal here, for every peer; `all` (what a phone asked for before) means nothing any more.
     "terminals.list": () => tabsOut(),
