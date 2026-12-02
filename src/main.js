@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, Tray, Menu, globalShortcut } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, ClipboardItem, Tray, Menu, globalShortcut } = require("electron");
 const { spawn, execFile } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -1655,6 +1655,15 @@ function registerIpc() {
   handle("open:path", p => (isDir(p) ? shell.openPath(p) : t("errors.folderMissing")));
   handle("clipboard:write", async value => { await clipboard.writeText(text(value, 1_000_000)); return true; });
   handle("clipboard:read", () => clipboard.readText());
+  // A picture the page drew as a PNG (the preview of "Files": files-ui.js copyPreviewImage).
+  handle("clipboard:write-image", async data => {
+    const PNG = "data:image/png;base64,";
+    if (typeof data !== "string" || !data.startsWith(PNG) || data.length > 256 * 1024 * 1024) throw new Error(t("errors.invalidData"));
+    const bytes = Buffer.from(data.slice(PNG.length), "base64");
+    if (bytes.readUInt32BE(0) !== 0x89504e47) throw new Error(t("errors.invalidData"));
+    await clipboard.write([new ClipboardItem({ "image/png": new Blob([bytes], { type: "image/png" }) })]);
+    return true;
+  });
   handle("clipboard:image-file", id => saveClipboardImage(text(id, 64)));
   // A file dropped on a pane of a terminal on another computer: sent there, its path there answered.
   handle("terminal:upload", (id, name, bytes) => putFile(text(id, 64), text(name, 200), Buffer.from(bytes)));

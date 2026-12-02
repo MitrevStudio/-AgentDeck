@@ -13,7 +13,7 @@ let attached = null, output = null;
 // The data here is what xterm.js hands an OSC 52 handler ("c;<base64>"), one a line.
 class Terminal {
   constructor() { this.unicode = {}; this.parser = { registerOscHandler: (n, fn) => { this.osc = fn; } }; this.pending = []; }
-  loadAddon() {} open() {} attachCustomKeyEventHandler() {} onData() {} focus() {}
+  loadAddon() {} open() {} attachCustomKeyEventHandler() {} onData() {} registerLinkProvider() {} focus() {}
   hasSelection() { return false; }
   // refuse = n: the n-th write from now throws, as xterm.js does once too much data waits.
   write(data, done) {

@@ -86,6 +86,7 @@ jobs:
       - run: npm run test:image-paste
       - run: npm run test:terminal-env
       - run: npm run test:terminal-copy
+      - run: npm run test:term-links
       - run: node scripts/test-remote-state.js
       - run: node scripts/test-resources.js
       - run: npm run test:load
