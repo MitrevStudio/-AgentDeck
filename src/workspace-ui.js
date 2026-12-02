@@ -152,11 +152,20 @@ const IMAGE_ABSENT = new Set(["fileMissing", "notFile", "notFolder", "folderNotA
 let termImageAsk = 0;                     // the picture asked for last: an answer to an earlier click shows nothing
 // The line the buffer's row `row` (from 0) is part of: its text, and for each character the row and the columns of
 // its cell (a wide character takes two, so the text's offsets are not columns).
+// Whether the buffer's row goes on from the one above: the terminal wrapped it, and the row above is written to its
+// last column. The mark alone is not enough: a program that paints the whole screen (Claude Code's full-screen view)
+// writes new text over a row and leaves the mark of what was wrapped there before.
+function isTermRowJoined(buf, row) {
+  const line = buf.getLine(row), above = row > 0 ? buf.getLine(row - 1) : null;
+  if (!line?.isWrapped || !above) return false;
+  const end = above.getCell(above.length - 1);
+  return Boolean(end && (!end.getWidth() || end.getChars().trim()));   // no width: the second half of a wide character
+}
 function readTermLine(term, row) {
   const buf = term.buffer.active;
   let first = row, last = row;
-  while (first > 0 && row - first < IMAGE_ROWS && buf.getLine(first)?.isWrapped) first--;
-  while (last - row < IMAGE_ROWS && buf.getLine(last + 1)?.isWrapped) last++;
+  while (first > 0 && row - first < IMAGE_ROWS && isTermRowJoined(buf, first)) first--;
+  while (last - row < IMAGE_ROWS && isTermRowJoined(buf, last + 1)) last++;
   let text = "";
   const cells = [];
   for (let r = first; r <= last; r++) {
@@ -176,12 +185,12 @@ function readTermLine(term, row) {
 function readTermNear(term, first, last) {
   const buf = term.buffer.active, lines = [];
   let from = Math.max(0, first - IMAGE_NEAR.above);
-  for (let n = 0; from > 0 && n < IMAGE_ROWS && buf.getLine(from)?.isWrapped; n++) from--;
+  for (let n = 0; from > 0 && n < IMAGE_ROWS && isTermRowJoined(buf, from); n++) from--;
   for (let r = from; r <= last + IMAGE_NEAR.below + IMAGE_ROWS; r++) {
     const line = buf.getLine(r);
     if (!line) break;
-    const more = Boolean(buf.getLine(r + 1)?.isWrapped), text = line.translateToString(!more);
-    if (line.isWrapped && lines.length) lines.at(-1).text += text;
+    const text = line.translateToString(!isTermRowJoined(buf, r + 1));
+    if (isTermRowJoined(buf, r) && lines.length) lines.at(-1).text += text;
     else if (r > last + IMAGE_NEAR.below) break;
     else lines.push({ text, row: r });
   }
@@ -198,7 +207,11 @@ function watchImagePaths(term, id) {
           text: found.path,
           range: { start: { x: a.x, y: a.y }, end: { x: b.end, y: b.y } },
           // A plain click, not the end of a selection that began and ended on the path (it is copied, as any).
-          activate: e => { if (e.button === 0 && !term.hasSelection()) openTermImage(id, found.path, readTermNear(term, line.first, line.last)); }
+          // The line's own other words come first: the folder is often named in it ("in shots/qa/: a.png, b.png").
+          activate: e => {
+            if (e.button !== 0 || term.hasSelection()) return;
+            openTermImage(id, found.path, [`${line.text.slice(0, found.start)} ${line.text.slice(found.end)}`, ...readTermNear(term, line.first, line.last)]);
+          }
         } : null;
       }).filter(Boolean);
       done(links.length ? links : undefined);
