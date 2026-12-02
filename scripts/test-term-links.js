@@ -15,6 +15,8 @@ assert.deepEqual(paths('"C:\\My Files\\shot one.png" \'two words.jpg\''), ['C:\\
 assert.deepEqual(cut('open "C:\\My Files\\shot one.png" now'), ['C:\\My Files\\shot one.png'], 'the link is the path, without its quotes');
 assert.deepEqual(paths('[Image #1] @shots/a.png'), ['shots/a.png'], 'the @ of a mention is not the path');
 assert.deepEqual(paths('file:///D:/wt/a.png file:///home/u/b.png'), ['D:/wt/a.png', '/home/u/b.png']);
+assert.deepEqual(paths('file:///home/u/My%20Shots/%D0%B5%D0%BA%D1%80%D0%B0%D0%BD.png file:///D:/a%zz.png'), ['/home/u/My Shots/екран.png', 'D:/a%zz.png'],
+  'a file: address is decoded; one that is not a valid address stays as it was written');
 // Not pictures of a computer: an address, another kind of file, a longer extension, a word that only ends like one.
 assert.deepEqual(paths('https://example.test/a.png a.png.bak notes.md a.pngx archive.jpg.zip'), []);
 assert.deepEqual(paths('.png'), []);
@@ -24,6 +26,10 @@ assert.ok(isImagePath('a.JPG') && !isImagePath('a.pdf') && !isImagePath('a.svg')
 assert.deepEqual(findFolders(['Снимките са в .ai/PROD-894/images/:', 'Промяната още е некомитната в D:\\wt-prod894, dev сървърът работи']),
   ['.ai/PROD-894/images', 'D:\\wt-prod894']);
 assert.deepEqual(findFolders(['and/or 406/436 https://example.test/x/y', 'wrote docs/img/shot.png', '~/work/app/', '/var/tmp']), ['docs/img', '~/work/app', '/var/tmp']);
+// A folder in quotes is one path, blanks and all; a sentence in quotes is words like any others.
+assert.deepEqual(findFolders(['The worktree is "D:\\My Projects\\feature", see \'./my shots/\' and "the files in docs/img/ are old"']),
+  ['D:\\My Projects\\feature', './my shots', 'docs/img']);
+assert.deepEqual(imageCandidates('shot.png', 'D:\\w', ['The worktree is "D:\\My Projects\\feature".']), ['D:\\w\\shot.png', 'D:\\My Projects\\feature\\shot.png']);
 assert.equal(findFolders(Array.from({ length: 30 }, (_, i) => `/f${i}/`)).length, 6, 'only a few folders are taken');
 
 // The user's case: the files alone under a folder named once, in a worktree named below them.

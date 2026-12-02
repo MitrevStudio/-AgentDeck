@@ -146,12 +146,14 @@ const until = async (test, what, ms = 20000, step = 50) => {
   }
 };
 const say = line => console.log(`  ${line}`);
-// A real picture of w x h grey pixels (PNG: 8 bits a pixel, no filter).
+// A real picture of w x h grey pixels (PNG: 8 bits a pixel; each row begins with its filter's byte, 0 for none).
 function png(w, h) {
+  const rows = Buffer.alloc(h * (w + 1), 128);
+  for (let y = 0; y < h; y++) rows[y * (w + 1)] = 0;
   const crc = buf => { let c = ~0; for (const b of buf) { c ^= b; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); } return ~c >>> 0; };
   const chunk = (type, data) => { const body = Buffer.concat([Buffer.from(type), data]), out = Buffer.alloc(body.length + 8); out.writeUInt32BE(data.length); body.copy(out, 4); out.writeUInt32BE(crc(body), body.length + 4); return out; };
   const head = Buffer.alloc(13); head.writeUInt32BE(w); head.writeUInt32BE(h, 4); head[8] = 8;
-  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", require("node:zlib").deflateSync(Buffer.alloc(h * (w + 1), 128))), chunk("IEND", Buffer.alloc(0))]);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", require("node:zlib").deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
 }
 const J = JSON.stringify;
 

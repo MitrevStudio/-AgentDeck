@@ -10,7 +10,8 @@ const TERM_IMAGE_EXT = "png|jpe?g|gif|webp|bmp";
 const TERM_IMAGE_END = String.raw`(?=$|[\s"'\`<>|)\]},;:!?]|\.(?:\s|$))`;
 // In quotes with blanks inside, or bare up to a blank, a quote or a bracket.
 const TERM_IMAGE_RE = new RegExp(String.raw`"([^"]+\.(?:${TERM_IMAGE_EXT}))"|'([^']+\.(?:${TERM_IMAGE_EXT}))'|([^\s"'\`<>|*?()\[\]{}]+\.(?:${TERM_IMAGE_EXT}))${TERM_IMAGE_END}`, "gi");
-const TERM_PATH_WORD = /[^\s"'`<>|*?()[\]{},;]+/g;
+// A word of a line, or what stands in quotes: a folder's path with blanks in it is written so ("D:\My Projects\app").
+const TERM_PATH_WORD = /"([^"]+)"|'([^']+)'|[^\s"'`<>|*?()[\]{},;]+/g;
 const TERM_CANDIDATES = 8;   // whole paths asked about for one click
 const TERM_FOLDERS = 6;      // folders taken from the lines around
 
@@ -27,8 +28,11 @@ function findImagePaths(text) {
     const raw = m[1] ?? m[2] ?? m[3];
     const start = m.index + (m[3] === undefined ? 1 : 0);
     let path = raw.replace(/^@/, "");
-    if (/^file:\/\//i.test(path)) path = path.replace(/^file:\/\/(?:localhost)?/i, "").replace(/^\/([A-Za-z]:[\\/])/, "$1");
-    else if (isUrl(path)) continue;
+    if (/^file:\/\//i.test(path)) {
+      // A path written as an address: "%20" is a blank, and so on for any character.
+      path = path.replace(/^file:\/\/(?:localhost)?/i, "").replace(/^\/([A-Za-z]:[\\/])/, "$1");
+      try { path = decodeURIComponent(path); } catch {}
+    } else if (isUrl(path)) continue;
     if (!path.replace(/[\\/.]/g, "").length) continue;
     out.push({ start, end: start + raw.length, path });
   }
@@ -40,9 +44,15 @@ function findImagePaths(text) {
 function findFolders(lines) {
   const out = [];
   for (const line of lines) {
-    for (const [word] of String(line).matchAll(TERM_PATH_WORD)) {
+    for (const m of String(line).matchAll(TERM_PATH_WORD)) {
       if (out.length >= TERM_FOLDERS) return out;
-      let p = word.replace(/^@/, "").replace(/[:.!]+$/, "");
+      // In quotes: one path when it reads as one (whole, or from "." on), else the words of a sentence, as any others.
+      const quoted = m[1] ?? m[2];
+      if (quoted !== undefined && !(quoted.length <= 260 && (isWholePath(quoted) || /^\.{1,2}[\\/]/.test(quoted)))) {
+        for (const f of findFolders([quoted])) if (out.length < TERM_FOLDERS && !out.includes(f)) out.push(f);
+        continue;
+      }
+      let p = (quoted ?? m[0]).replace(/^@/, "").replace(/[:.!]+$/, "");
       if (!/[\\/]/.test(p) || isUrl(p)) continue;
       const whole = isWholePath(p), parts = p.split(/[\\/]/).filter(Boolean);
       if (!whole && !/^\./.test(p) && !/[\\/]$/.test(p) && parts.length < 3) continue;
