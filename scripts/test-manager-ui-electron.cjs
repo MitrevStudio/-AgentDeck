@@ -1022,6 +1022,10 @@ app.whenReady().then(async () => {
   // ---------- agent setup (agent-setup-ui.js): opened from the top bar, read for the shown project, closed again ----------
   assert.equal(await evaluate("$('agentSetup').hidden"), true, 'closed at first');
   await click('#agentSetupBtn'); await settle(100);
+  // With nothing chosen before, the panel opens at its first part, the session's; the setup is the other.
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('#panelTabs [data-panel-tab]')].map(b => [b.dataset.panelTab, b.getAttribute('aria-selected')])"), [['session', 'true'], ['setup', 'false']]);
+  assert.deepEqual(await evaluate("[$('sessionItems').hidden, $('agentSetupSec').hidden]"), [false, true]);
+  await click('#panelTabs [data-panel-tab="setup"]'); await settle(100);
   // The project of the focused pane on this computer: by now the nested child project of the steps above.
   assert.deepEqual(await evaluate("fx.setupAsked"), [["", "D:/repos/parent-repo/apps/child-app"]], "read on this computer for the focused pane's project");
   assert.deepEqual(await evaluate("[$('agentSetup').hidden, $('agentSetupBtn').getAttribute('aria-pressed'), localStorage.getItem('agentdeck.agentSetupOpen')]"), [false, 'true', '1']);
@@ -1063,7 +1067,7 @@ app.whenReady().then(async () => {
   // An answer that takes longer than the timer between two questions: no second question while it is awaited (which
   // would give the first answer up), and it is drawn when it comes.
   const itemsAt = Date.now() - 60000;
-  await evaluate(`fx.itemsHold = true; fx.itemsAnswer = { images: [], files: [{ path: 'D:/repos/parent-repo/apps/child-app/notes/PLAN.md', name: 'PLAN.md', op: 'write', at: ${itemsAt}, n: 1 }],
+  await evaluate(`fx.itemsAsked = []; fx.itemsHold = true; fx.itemsAnswer = { images: [], files: [{ path: 'D:/repos/parent-repo/apps/child-app/notes/PLAN.md', name: 'PLAN.md', op: 'write', at: ${itemsAt}, n: 1 }],
     links: [{ url: 'https://example.test/docs/page', from: 'user', at: ${itemsAt} }] }; 0`);
   await click('#panelTabs [data-panel-tab="session"]'); await settle(100);
   assert.deepEqual(await evaluate("fx.itemsAsked"), [["", "Codex", "cx1"]], "the focused pane's session is asked for");

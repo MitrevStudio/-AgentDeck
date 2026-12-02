@@ -1,4 +1,4 @@
-// "Session", the second part of the panel on the right of the terminals (the first is the project's agent setup,
+// "Session", the first part of the panel on the right of the terminals (the other is the project's agent setup,
 // agent-setup-ui.js, which owns the panel: its button, its width, opening and closing it). What the session of the
 // focused pane left behind: the pictures pasted into it and the ones it looked at, the files it wrote or changed, and
 // the addresses named in it. It is read from the session's own transcript (host/session-items.js), so it is whole
@@ -15,7 +15,8 @@
   if (!panel || !box || !window.agentSetupUi || !window.manager?.getSessionItems) { if (parts) parts.hidden = true; return; }
   const read = key => { try { return localStorage.getItem(key) || ""; } catch { return ""; } };
   const keep = (key, v) => { try { localStorage.setItem(key, v); } catch { /* the panel still works */ } };
-  let part = read(PART_KEY) === "session" ? "session" : "setup";
+  // The session's own things come first: they change as the agent works, the setup seldom. A choice of "setup" is kept.
+  let part = read(PART_KEY) === "setup" ? "setup" : "session";
   let shownTab = TABS.includes(read(TAB_KEY)) ? read(TAB_KEY) : "images";
   let target = null;   // { node, agent, id, key, title } of the session shown, or { key } alone when there is none
   let items = null;    // its answer
