@@ -580,7 +580,9 @@ test("effort changes nothing for who does not ask for one", async () => {
   const getApiKey = async provider => KEYS[provider];
   const body = async (provider, model, effort) => {
     sent.length = 0;
-    await generate({ provider, model, system: "s", text: "t", effort, getApiKey });
+    // The model as named, never its successor (as the summary asks, summary.js): the catalog moves a model that was
+    // shut down on to the next one by the day, and the request's shape checked here is the named model's.
+    await generate({ provider, model, exact: true, system: "s", text: "t", effort, getApiKey });
     return sent[0].body;
   };
   assert.deepEqual((({ reasoning_effort, temperature }) => ({ reasoning_effort, temperature }))(await body("OpenAI", "gpt-6-luna")), { reasoning_effort: "none", temperature: 0.2 });
