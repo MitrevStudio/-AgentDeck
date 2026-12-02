@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld("manager", {
   launchFresh: (cwd, handoff, place) => ipcRenderer.invoke("launch:fresh", cwd, handoff, place),
   openPath: p => ipcRenderer.invoke("open:path", p),
   copyText: text => ipcRenderer.invoke("clipboard:write", text),
+  // A picture, as a PNG's data: address (the picture shown in the preview of "Files").
+  copyImage: data => ipcRenderer.invoke("clipboard:write-image", data),
   readClipboardText: () => ipcRenderer.invoke("clipboard:read"),
   getLive: () => ipcRenderer.invoke("live:get"),
   // { "Claude:<id>": { cpu, mem, memShare, procs } } of the Claude sessions running here, or null: switched off, or

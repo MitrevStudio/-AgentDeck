@@ -539,14 +539,109 @@ const previewBox = () => $("filesPreview") || (() => {
   const d = document.createElement("dialog");
   d.id = "filesPreview";
   d.className = "dialog files-preview";
-  d.innerHTML = `<header><h2></h2><button class="icon-btn" data-close title="${esc(t("common.close"))}" aria-label="${esc(t("common.close"))}">${icon("x")}</button></header><div class="fpv-body"></div>`;
+  d.innerHTML = `<header><h2></h2><span class="fpv-tools" hidden>
+      <button class="fpv-zoom" data-zoom title="${esc(t("files.preview.zoom"))}" aria-label="${esc(t("files.preview.zoom"))}"></button>
+      <button class="icon-btn" data-copy title="${esc(t("files.preview.copy"))}" aria-label="${esc(t("files.preview.copy"))}">${icon("copy")}</button>
+    </span><button class="icon-btn" data-close title="${esc(t("common.close"))}" aria-label="${esc(t("common.close"))}">${icon("x")}</button></header><div class="fpv-body"></div>`;
   d.querySelector("[data-close]").addEventListener("click", () => d.close());
-  d.addEventListener("keydown", e => e.stopPropagation());
+  d.querySelector("[data-zoom]").addEventListener("click", () => setPreviewZoom(d, null));
+  d.querySelector("[data-copy]").addEventListener("click", () => copyPreviewImage(d));
+  d.addEventListener("keydown", e => { e.stopPropagation(); previewKey(d, e); });
+  watchPreviewImage(d);
   // Closed - while it waits too, which gives the wait up: what comes for it later is dropped, and a picture is let go.
-  d.addEventListener("close", () => { filesPreviewAsk++; d.querySelector(".fpv-body").innerHTML = ""; });
+  d.addEventListener("close", () => { filesPreviewAsk++; d.querySelector(".fpv-body").innerHTML = ""; showPreviewTools(d, false); });
   document.body.append(d);
   return d;
 })();
+// ---------- a picture in the dialog ----------
+// It starts fitted to the dialog. Ctrl + the wheel and Ctrl + "+" / "-" zoom (about the pointer, or the middle),
+// Ctrl+0 and the percentage's button fit it again, Ctrl+1 is its own size; a double click goes between fitted and its
+// own size (twice that for a picture smaller than the dialog). Zoomed, it is dragged about. Ctrl+C and the button copy
+// the picture itself to this computer's clipboard, as a PNG, whatever kind of file it is and wherever it was read from.
+const PREVIEW_ZOOM = { min: 0.05, max: 16, step: 1.2 };
+const previewImg = d => d.querySelector(".fpv-body.image img");
+// The picture's scale now: the one set (d.zoom), or the one it is fitted at.
+const previewZoom = (d, img = previewImg(d)) => d.zoom ?? (img?.naturalWidth ? img.getBoundingClientRect().width / img.naturalWidth : 1);
+function showPreviewTools(d, on) {
+  d.zoom = null;
+  d.querySelector(".fpv-tools").hidden = !on;
+  if (on) d.querySelector("[data-zoom]").textContent = `${Math.round(previewZoom(d) * 100)}%`;
+}
+// scale: null fits it. at: the point of the window that stays over the same point of the picture ({ x, y }).
+function setPreviewZoom(d, scale, at = null) {
+  const img = previewImg(d), body = d.querySelector(".fpv-body");
+  if (!img?.naturalWidth) return;
+  const box = body.getBoundingClientRect(), was = img.getBoundingClientRect();
+  at ||= { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  const fx = (at.x - was.left) / was.width, fy = (at.y - was.top) / was.height;
+  d.zoom = scale === null ? null : Math.min(PREVIEW_ZOOM.max, Math.max(PREVIEW_ZOOM.min, scale));
+  body.classList.toggle("zoomed", d.zoom !== null);
+  img.style.width = d.zoom === null ? "" : `${Math.max(1, Math.round(img.naturalWidth * d.zoom))}px`;
+  if (d.zoom !== null) {
+    const now = img.getBoundingClientRect();
+    body.scrollLeft += now.left + fx * now.width - at.x;
+    body.scrollTop += now.top + fy * now.height - at.y;
+  }
+  d.querySelector("[data-zoom]").textContent = `${Math.round(previewZoom(d) * 100)}%`;
+}
+function watchPreviewImage(d) {
+  const body = d.querySelector(".fpv-body");
+  body.addEventListener("wheel", e => {
+    if (!e.ctrlKey || !previewImg(d)) return;
+    e.preventDefault();
+    setPreviewZoom(d, previewZoom(d) * (e.deltaY < 0 ? PREVIEW_ZOOM.step : 1 / PREVIEW_ZOOM.step), { x: e.clientX, y: e.clientY });
+  }, { passive: false });
+  body.addEventListener("dblclick", e => {
+    if (!previewImg(d)) return;
+    setPreviewZoom(d, d.zoom !== null ? null : previewZoom(d) < 0.999 ? 1 : 2, { x: e.clientX, y: e.clientY });
+  });
+  // Zoomed, the picture follows the pointer while the button is down.
+  body.addEventListener("mousedown", e => {
+    if (e.button !== 0 || d.zoom === null || !previewImg(d)) return;
+    e.preventDefault();
+    const from = { x: e.clientX, y: e.clientY, left: body.scrollLeft, top: body.scrollTop };
+    const move = m => { body.scrollLeft = from.left - (m.clientX - from.x); body.scrollTop = from.top - (m.clientY - from.y); };
+    const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); body.classList.remove("dragging"); };
+    body.classList.add("dragging");
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  });
+}
+function previewKey(d, e) {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || !previewImg(d)) return;
+  const key = e.key.toLowerCase();
+  const act = key === "c" && !e.shiftKey ? () => copyPreviewImage(d)
+    : key === "+" || key === "=" ? () => setPreviewZoom(d, previewZoom(d) * PREVIEW_ZOOM.step)
+    : key === "-" ? () => setPreviewZoom(d, previewZoom(d) / PREVIEW_ZOOM.step)
+    : key === "0" ? () => setPreviewZoom(d, null)
+    : key === "1" ? () => setPreviewZoom(d, 1) : null;
+  if (!act) return;
+  e.preventDefault();
+  act();
+}
+// The picture as it is shown, drawn anew as a PNG: the clipboard takes that from any kind of picture.
+async function copyPreviewImage(d) {
+  const img = previewImg(d), btn = d.querySelector("[data-copy]");
+  if (!img?.naturalWidth) return;
+  const say = (cls, title, ms) => {
+    btn.innerHTML = icon(cls === "done" ? "check" : "copy");
+    btn.className = `icon-btn ${cls}`;
+    btn.title = title;
+    clearTimeout(d.copiedTimer);
+    // Said on the button: a message of the page would be under this dialog.
+    d.copiedTimer = setTimeout(() => { btn.innerHTML = icon("copy"); btn.className = "icon-btn"; btn.title = t("files.preview.copy"); }, ms);
+  };
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    canvas.getContext("2d").drawImage(img, 0, 0);
+    await window.manager.copyImage(canvas.toDataURL("image/png"));
+    say("done", t("files.preview.copied"), 1800);
+  } catch (err) {
+    say("failed", String(err?.message || err), 3000);
+  }
+}
 // The file is read whole before it shows, which takes a while for a picture over a relay: the dialog opens at once and
 // says it waits. s: a snap of one file.
 const previewEntry = s => previewFile({ node: s.node, computer: s.computer, path: s.items[0].path, name: s.items[0].name });
@@ -558,6 +653,7 @@ async function previewFile(e) {
   d.querySelector("h2").textContent = `${e.name} · ${s.computer}`;
   d.classList.add("loading");
   body.className = "fpv-body wait";
+  showPreviewTools(d, false);
   body.innerHTML = `<div class="fpv-wait" role="status"><span class="spinner"></span><span>${esc(t("files.preview.loading", { name: e.name, computer: s.computer }))}</span></div>`;
   if (!d.open) d.showModal();
   const r = await window.files.preview(s.node, e.path);
@@ -572,7 +668,12 @@ async function previewFile(e) {
   }
   d.classList.remove("loading");
   body.className = `fpv-body ${v.kind}`;
-  if (v.kind === "image") { body.innerHTML = "<img alt=\"\">"; body.querySelector("img").src = v.data; }
+  if (v.kind === "image") {
+    body.innerHTML = "<img alt=\"\" draggable=\"false\">";
+    const img = body.querySelector("img");
+    img.addEventListener("load", () => { if (previewImg(d) === img) showPreviewTools(d, true); });
+    img.src = v.data;
+  }
   else if (v.kind === "markdown") body.innerHTML = `<div class="fpv-md">${markdownHtml(v.text)}</div>`;
   else { body.innerHTML = "<pre></pre>"; body.querySelector("pre").textContent = v.text; }
   body.scrollTop = 0;

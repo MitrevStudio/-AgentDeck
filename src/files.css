@@ -120,7 +120,17 @@
 .fpv-wait .spinner { width: 16px; height: 16px; flex: none; }
 .fpv-body pre { margin: 0; font: 12.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .fpv-body.image { display: grid; place-items: center; background: var(--bg); }
-.fpv-body.image img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.fpv-body.image img { max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-in; user-select: none; }
+/* Zoomed: at the size set, in the middle while it is smaller than the dialog and scrolled (dragged) when larger. */
+.fpv-body.image.zoomed { display: flex; }
+.fpv-body.image.zoomed img { flex: none; margin: auto; max-width: none; max-height: none; height: auto; cursor: grab; }
+.fpv-body.image.dragging img { cursor: grabbing; }
+.fpv-tools { display: flex; align-items: center; gap: 4px; }
+.fpv-tools[hidden] { display: none; }
+.fpv-zoom { min-width: 52px; height: 26px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.fpv-zoom:hover { color: var(--text); }
+.fpv-tools .done { color: #3fb950; }
+.fpv-tools .failed { color: #f85149; }
 .fpv-md { max-width: 760px; font-size: 14px; line-height: 1.6; }
 .fpv-md h3, .fpv-md h4, .fpv-md h5, .fpv-md h6 { margin: 1.1em 0 .4em; line-height: 1.3; }
 .fpv-md h3 { font-size: 20px; } .fpv-md h4 { font-size: 17px; } .fpv-md h5, .fpv-md h6 { font-size: 15px; }
