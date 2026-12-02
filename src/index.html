@@ -81,12 +81,26 @@
       <!-- Beside the tabs, which scroll: the recording and the active project's meetings (meetings/ui). -->
       <div class="top-tools">
         <div id="meetingRec" class="rec" role="group" hidden></div>
+        <!-- What the agents load in the shown project (agent-setup-ui.js): opens and closes the panel on the right. -->
+        <button id="agentSetupBtn" class="icon-btn" type="button" aria-pressed="false" aria-controls="agentSetup" data-i18n-title="agentSetup.toggle" data-i18n-aria-label="agentSetup.toggle"><span data-icon="layers"></span></button>
         <button id="meetingsBtn" class="meetings-btn" type="button" aria-haspopup="menu" hidden><span data-icon="meeting"></span><span class="meetings-word" data-i18n="meetings.button"></span><span class="count" hidden></span></button>
       </div>
     </div>
     <div class="panes" id="panes" hidden></div>
     <div class="space-empty" id="spaceEmpty"></div>
   </section>
+  <!-- Agent setup (agent-setup-ui.js): each agent's skills, commands, subagents, hooks and MCP servers for the shown project. View only. -->
+  <div class="splitter setup-splitter" id="agentSetupSplitter" role="separator" aria-orientation="vertical" tabindex="0" data-i18n-title="agentSetup.splitter" hidden></div>
+  <aside class="side setup-panel" id="agentSetup" data-i18n-aria-label="agentSetup.title" hidden>
+    <section class="side-sec setup-sec">
+      <div class="side-sec-head"><h2 data-i18n="agentSetup.title"></h2><span class="setup-where" id="agentSetupWhere"></span>
+        <span class="side-tools">
+          <button class="icon-btn" id="agentSetupRefresh" type="button" data-i18n-title="agentSetup.refresh" data-i18n-aria-label="agentSetup.refresh"><span data-icon="refresh"></span></button>
+          <button class="icon-btn" id="agentSetupClose" type="button" data-i18n-title="common.close" data-i18n-aria-label="common.close"><span data-icon="x"></span></button>
+        </span></div>
+      <div class="side-list setup-list" id="agentSetupBody" aria-live="polite"></div>
+    </section>
+  </aside>
 </main>
 <section id="usageView" class="usage-view" tabindex="-1" data-i18n-aria-label="usage.title" hidden></section>
 <!-- Search (palette-ui.js). -->
@@ -138,6 +152,7 @@
 <script src="drag-scroll.js"></script>
 <script src="renderer.js"></script>
 <script src="files-ui.js"></script>
+<script src="agent-setup-ui.js"></script>
 <script src="meetings/ui/shared.js"></script>
 <script src="meetings/ui/markdown.js"></script>
 <script src="meetings/ui/player.js"></script>

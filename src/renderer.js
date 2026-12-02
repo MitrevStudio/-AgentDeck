@@ -64,6 +64,7 @@ function render() {
   if (!getShownTab()) renderSpaceEmpty($("spaceEmpty"), ws.activeSpace);
   renderFocusInfo();
   window.meetingsUi?.sync();
+  window.agentSetupUi?.sync();
   window.searchPalette?.render();
   const input = document.querySelector(".rename");
   if (input && document.activeElement !== input) { input.focus(); input.select(); }
@@ -632,6 +633,7 @@ function renderFocusInfo() {
 function onWorkspaceChanged() {
   ui.selected = ws.activeSpace;
   window.meetingsUi?.sync();
+  window.agentSetupUi?.sync();
   renderSoon();
 }
 

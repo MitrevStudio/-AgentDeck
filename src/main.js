@@ -45,6 +45,7 @@ const frames = require("./mesh/frames");
 const { normPath } = require("./shared/util");
 const { findIdea } = require("./shared/editors");
 const { HostError } = require("./host/errors");
+const { readAgentSetup } = require("./host/agent-setup");
 const { getProject, isPinned, setPin, setGroups, unpinEmptyGroups, repin, keyOf, keyify } = require("./host/registry");
 const atomicFile = require("./shared/atomic-file");
 // AgentDeck's own terminal tabs (prefs "sessionsIn": "tabs"); their output goes to the manager window only.
@@ -1844,6 +1845,16 @@ function registerIpc() {
     return links.call(text(node, 64), "git.diff", params);
   });
   handle("git:get", () => gitStatus.get());
+  // What each agent loads in a project's folder (host/agent-setup.js; docs/AGENT-SETUP.md), read on the computer the
+  // project is on. -> { value } or { error, message }: "offline", "update" (that computer's AgentDeck is older), or a
+  // host code. Read only.
+  handle("agentSetup:get", (node, dir) => filesAnswer(async () => {
+    if (!node) return readAgentSetup(text(dir), { home: os.homedir() });
+    try { return await links.call(text(node, 64), "agentSetup.get", { dir: text(dir) }, { timeout: 30000 }); } catch (e) {
+      if (e?.code === "unknownMethod") throw new HostError("update");
+      throw e;
+    }
+  }));
   handle('git:query', (node, params) => {
     if (!isObj(params)) throw new Error('Invalid Git request');
     return node ? links.call(text(node, 64), 'git.query', params, { timeout: 130000 }) : gitStatus.query(params);
