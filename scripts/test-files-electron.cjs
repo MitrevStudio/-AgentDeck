@@ -17,7 +17,8 @@
 //
 // Checked, on the real page with real clicks and keys: a remote pane has the Files button and a local one not; a
 // picture's name in the text of H's terminal is clicked and the picture is shown, read from H, found in the worktree
-// and under the folder the lines around name, and one that is not there is said so; the
+// and under the folder the lines around name - zoomed with the keys and a double click, fitted again, and copied as a
+// picture with Ctrl+C and the button (to a clipboard of the hook's, not the user's) - and one that is not there is said so; the
 // panes say which computer each is ("This computer" with the app's name, "Remote" with H's) and start in Downloads and
 // in the terminal's folder; a multi-megabyte file downloaded with a double click, byte for byte, into a name that is
 // taken ("name (2)", the file that had the name untouched); the queue row says "H → this computer"; a folder tree (an
@@ -52,12 +53,14 @@ const ROOT = path.resolve(__dirname, ".."), SRC = path.join(ROOT, "src");
 
 // ====================================================== the hook ======================================================
 if (process.versions.electron && process.env.FILES_E2E_HOOK) {
-  const { app, shell, globalShortcut, Tray, BrowserWindow } = require("electron");
+  const { app, shell, globalShortcut, Tray, BrowserWindow, clipboard } = require("electron");
   const testRoot = path.resolve(process.env.FILES_E2E_ROOT);
   const inRoot = p => path.resolve(p).toLowerCase().startsWith(testRoot.toLowerCase() + path.sep);
   // Before main.js asks for it: the left pane starts here, never in the user's own Downloads.
   app.setPath("downloads", process.env.FILES_E2E_DOWNLOADS);
-  const opened = [], paths = [], trashed = [];
+  const opened = [], paths = [], trashed = [], copied = [];
+  // What is copied as a picture is recorded, not put on the user's clipboard: [{ type, bytes (base64) }] of each item.
+  clipboard.write = async items => { for (const item of items) for (const type of item.types) copied.push({ type, bytes: Buffer.from(await (await item.getType(type)).arrayBuffer()).toString("base64") }); };
   shell.openExternal = async url => { opened.push(String(url)); };
   shell.openPath = async p => { paths.push({ path: String(p), bytes: fs.existsSync(p) ? fs.readFileSync(p).toString("base64") : null }); return ""; };
   shell.trashItem = async p => {
@@ -90,7 +93,7 @@ if (process.versions.electron && process.env.FILES_E2E_HOOK) {
       return true;
     },
     capture: async ({ file }) => { fs.writeFileSync(file, (await within(manager().webContents.capturePage(), 10000, "capturePage")).toPNG()); return true; },
-    recorded: () => ({ opened: opened.splice(0), paths: paths.splice(0), trashed: trashed.splice(0) }),
+    recorded: () => ({ opened: opened.splice(0), paths: paths.splice(0), trashed: trashed.splice(0), copied: copied.splice(0) }),
     info: () => ({ pid: process.pid, userData: app.getPath("userData"), home: os.homedir(), downloads: app.getPath("downloads"), focused: manager().isFocused() }),
     quit: () => { setImmediate(() => app.quit()); return true; }
   };
@@ -455,19 +458,53 @@ async function main() {
     return { x: Math.round(b.left + w * (d.innerText.indexOf(${J(word)}) + 2)), y: Math.round(b.top + b.height / 2) }; })()`);
   const clickText = async (term, text, word) => {
     const at = await until(() => textAt(term, text, word), `"${text}" is in the terminal`, 20000, 200);
-    for (const type of ["mouseMove", "mouseDown", "mouseUp"]) { await app.send("mouse", { events: [{ type, x: at.x, y: at.y, button: "left", clickCount: 1 }] }); await sleep(60); }
+    // The pointer first: the terminal makes the path a link (underlined) a moment after the pointer is over it.
+    await app.send("mouse", { events: [{ type: "mouseMove", x: at.x, y: at.y }] });
+    await until(() => app.ev(`Boolean(${paneSel(term)}.querySelector('.xterm-rows span[style*="underline"]'))`), `"${word}" is a link under the pointer`, 10000, 50);
+    for (const type of ["mouseDown", "mouseUp"]) { await app.send("mouse", { events: [{ type, x: at.x, y: at.y, button: "left", clickCount: 1 }] }); await sleep(60); }
   };
   await clickText(tH, "- h-proof.png", "h-proof");
   const picture = await until(() => app.ev(`(() => { const d = document.querySelector("#filesPreview"), img = d?.querySelector(".fpv-body.image img"); return d?.open && img?.naturalWidth ? { title: d.querySelector("h2").textContent, w: img.naturalWidth, h: img.naturalHeight } : null; })()`), "the picture named in H's terminal opens", 20000, 100);
   assert.deepEqual(picture, { title: "h-proof.png · H-FILES", w: 7, h: 3 }, "it is H's picture, found in the worktree and the folder the terminal named");
   const shotPicture = await u.shot("00-terminal-picture");
+  // The picture in the dialog: zoomed with the keys and a double click, fitted again, and copied as a picture.
+  const shown = () => app.ev(`(() => { const d = document.querySelector("#filesPreview"), img = d.querySelector(".fpv-body.image img"); return { zoom: d.querySelector("[data-zoom]").textContent, w: Math.round(img.getBoundingClientRect().width), tools: !d.querySelector(".fpv-tools").hidden }; })()`);
+  assert.deepEqual(await shown(), { zoom: "100%", w: 7, tools: true }, "a small picture is shown in its own size, with the zoom and Copy in the head");
+  await u.keys("", "=", ["control"]);
+  await until(async () => (await shown()).zoom === "120%", "Ctrl + = zooms in");
+  await u.keys("", "-", ["control"]);
+  await until(async () => (await shown()).zoom === "100%", "Ctrl + - zooms out");
+  await u.keys("", "0", ["control"]);
+  await sleep(150);
+  const img = `document.querySelector("#filesPreview .fpv-body.image img")`;
+  await u.click(img, "the picture, twice", { count: 2 });
+  await until(async () => { const x = await shown(); return x.zoom === "200%" && x.w === 14; }, "a double click on a picture shown in its own size doubles it");
+  await u.click(img, "the picture, twice more", { count: 2 });
+  await until(async () => { const x = await shown(); return x.zoom === "100%" && x.w === 7; }, "a second double click fits it again");
+  await u.keys("", "=", ["control"]);
+  await until(async () => (await shown()).zoom === "120%", "zoomed once more");
+  await u.keys("", "0", ["control"]);
+  await until(async () => { const x = await shown(); return x.zoom === "100%" && x.w === 7; }, "Ctrl+0 fits it again");
+  await u.keys("", "=", ["control"]);
+  await until(async () => (await shown()).zoom === "120%", "and once more");
+  await u.click(`document.querySelector("#filesPreview [data-zoom]")`, "the percentage");
+  assert.equal((await shown()).zoom, "100%", "the percentage's button fits it too");
+  await app.send("recorded");
+  await u.keys("", "C", ["control"]);
+  const copy = (await until(async () => (await app.send("recorded")).copied[0], "Ctrl+C copies the picture"));
+  const copiedPng = Buffer.from(copy.bytes, "base64");
+  assert.equal(copy.type, "image/png");
+  assert.deepEqual([copiedPng.readUInt32BE(0), copiedPng.readUInt32BE(16), copiedPng.readUInt32BE(20)], [0x89504e47, 7, 3], "what is copied is H's picture, as a PNG of its size");
+  await until(() => app.ev(`document.querySelector("#filesPreview [data-copy]").classList.contains("done")`), "the button says it is copied");
+  await u.click(`document.querySelector("#filesPreview [data-copy]")`, "the Copy button");
+  assert.equal((await until(async () => (await app.send("recorded")).copied[0], "the button copies it too")).type, "image/png");
   await u.keys("", "Escape");
   await until(async () => !(await app.ev(`document.querySelector("#filesPreview")?.open`)), "Escape closes the picture");
   await clickText(tH, "- h-gone.png", "h-gone");
   const gone = await u.t("term.imageMissing", { name: "h-gone.png", computer: "H-FILES" });
   await until(async () => (await app.ev(`document.getElementById("toasts").innerText`)).includes(gone), "a picture that is not there is said so, with the computer's name");
   assert.equal(await app.ev(`Boolean(document.querySelector("#filesPreview")?.open)`), false, "and nothing opens");
-  say(`a picture's path in H's terminal: a click shows it from H (${shotPicture}); one that is not there is said so`);
+  say(`a picture's path in H's terminal: a click shows it from H (${shotPicture}), zoomed with Ctrl + = / - / 0 and a double click, copied with Ctrl+C and the button; one that is not there is said so`);
 
   // ---------- 2. the dialog: which computer is which ----------
   await u.click(filesBtn(tH), "the Files button");
