@@ -17,26 +17,26 @@ const img = (n, type = 'image/png') => ({ type: 'image', source: { type: 'base64
   const pastePath = 'C:/Temp/agentdeck-paste/2026-paste.png';
   const rows = [
     // A pasted picture, and the line after it that names its file.
-    { type: 'user', timestamp: at(1), origin: { kind: 'human' }, message: { role: 'user', content: [{ type: 'text', text: '[Image #1] see https://example.com/docs/page. and this' }, img(1)] } },
+    { type: 'user', timestamp: at(1), origin: { kind: 'human' }, message: { role: 'user', content: [{ type: 'text', text: '[Image #1] see https://example.test/docs/page. and this' }, img(1)] } },
     { type: 'user', timestamp: at(1), isMeta: true, message: { role: 'user', content: [{ type: 'text', text: '[Image: source: C:/Temp/pasted-one.png]' }] } },
     // The same message as the request that carried it: skipped unparsed.
-    { type: 'api-request-blob', message: { role: 'user', content: [{ type: 'text', text: 'https://blob.example.com/' }, img(1), img(99)] } },
+    { type: 'api-request-blob', message: { role: 'user', content: [{ type: 'text', text: 'https://blob.example.test/' }, img(1), img(99)] } },
     // A picture named only by its path, then read by the agent: it becomes the user's picture, once.
     { type: 'user', timestamp: at(2), origin: { kind: 'human' }, message: { role: 'user', content: `${pastePath} what is this` } },
     { type: 'assistant', timestamp: at(3), message: { role: 'assistant', content: [
-      { type: 'text', text: 'Reading it. See [the PR](https://github.com/acme/repo/pull/7).' },
+      { type: 'text', text: 'Reading it. See [the PR](https://git.example.test/acme/repo/pull/7).' },
       { type: 'tool_use', id: 't1', name: 'Read', input: { file_path: pastePath } },
       { type: 'tool_use', id: 't2', name: 'Read', input: { file_path: 'D:\\Work\\shots\\ready.png' } },
       { type: 'tool_use', id: 't3', name: 'Write', input: { file_path: 'D:\\Work\\notes\\PLAN.md', content: 'x' } },
       { type: 'tool_use', id: 't4', name: 'Edit', input: { file_path: 'D:\\Work\\src\\a.js' } }] } },
     { type: 'user', timestamp: at(4), message: { role: 'user', content: [
       { type: 'tool_result', tool_use_id: 't1', content: [img(2)] },
-      { type: 'tool_result', tool_use_id: 't2', content: [{ type: 'text', text: 'https://tool-output.example.com/' }, img(3, 'image/jpeg')] },
+      { type: 'tool_result', tool_use_id: 't2', content: [{ type: 'text', text: 'https://tool-output.example.test/' }, img(3, 'image/jpeg')] },
       { type: 'tool_result', tool_use_id: 't3', content: 'File created' }] } },
     // A picture that is not one a page may draw, a subagent's line and a compaction's summary: none of them counts.
     { type: 'user', timestamp: at(5), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't9', content: [img(4, 'image/svg+xml')] }] } },
     { type: 'assistant', timestamp: at(5), isSidechain: true, message: { role: 'assistant', content: [{ type: 'tool_use', id: 's1', name: 'Write', input: { file_path: 'D:\\side.js' } }] } },
-    { type: 'user', timestamp: at(5), isCompactSummary: true, message: { role: 'user', content: 'summary https://summary.example.com/' } },
+    { type: 'user', timestamp: at(5), isCompactSummary: true, message: { role: 'user', content: 'summary https://summary.example.test/' } },
     // A message sent while the agent worked, with a picture - and the same picture again as the prompt it became.
     { type: 'attachment', timestamp: at(6), attachment: { type: 'queued_command', prompt: [{ type: 'text', text: 'queued' }, img(5)] } },
     { type: 'user', timestamp: at(6), origin: { kind: 'human' }, message: { role: 'user', content: [{ type: 'text', text: 'queued' }, img(5)] } },
@@ -46,7 +46,7 @@ const img = (n, type = 'image/png') => ({ type: 'image', source: { type: 'base64
   // A subagent's transcript, beside the session's: its writes are the session's.
   fs.mkdirSync(path.join(dir, 'claude', 'subagents'), { recursive: true });
   write(path.join(dir, 'claude', 'subagents', 'agent-1.jsonl'), [
-    { type: 'assistant', timestamp: at(8), isSidechain: true, message: { role: 'assistant', content: [{ type: 'text', text: 'https://sub.example.com/' }, { type: 'tool_use', id: 'u1', name: 'Write', input: { file_path: 'D:\\Work\\src\\by-subagent.js' } }] } },
+    { type: 'assistant', timestamp: at(8), isSidechain: true, message: { role: 'assistant', content: [{ type: 'text', text: 'https://sub.example.test/' }, { type: 'tool_use', id: 'u1', name: 'Write', input: { file_path: 'D:\\Work\\src\\by-subagent.js' } }] } },
   ]);
 
   let r = await items(session);
@@ -56,7 +56,7 @@ const img = (n, type = 'image/png') => ({ type: 'image', source: { type: 'base64
   assert.equal(r.images[2].path, pastePath);
   assert.ok(r.images.every(i => i.key), 'every picture here is in the transcript');
   assert.deepEqual(r.files.map(f => [f.name, f.op, f.n]), [['by-subagent.js', 'write', 1], ['a.js', 'edit', 2], ['PLAN.md', 'write', 1]]);
-  assert.deepEqual(r.links.map(l => [l.url, l.from]), [['https://github.com/acme/repo/pull/7', 'session'], ['https://example.com/docs/page', 'user']],
+  assert.deepEqual(r.links.map(l => [l.url, l.from]), [['https://git.example.test/acme/repo/pull/7', 'session'], ['https://example.test/docs/page', 'user']],
     'links: from prompts and replies only, without the punctuation after them');
 
   for (const [i, n, type] of [[0, 5, 'image/png'], [1, 3, 'image/jpeg'], [2, 2, 'image/png'], [3, 1, 'image/png']]) {
@@ -90,9 +90,9 @@ const img = (n, type = 'image/png') => ({ type: 'image', source: { type: 'base64
   write(cfile, [
     { timestamp: at(1), type: 'response_item', payload: { type: 'message', role: 'user', content: [
       { type: 'input_text', text: '<image name=[Image #1] path="C:\\Temp\\codex-clipboard-1.png">' }, { type: 'input_image', image_url: url(1) },
-      { type: 'input_text', text: '</image>' }, { type: 'input_text', text: 'what is https://codex.example.com/x' }] } },
-    { timestamp: at(1), type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<environment_context> https://noise.example.com/' }] } },
-    { timestamp: at(2), type: 'event_msg', payload: { type: 'agent_message', message: 'See https://codex.example.com/answer' } },
+      { type: 'input_text', text: '</image>' }, { type: 'input_text', text: 'what is https://codex.example.test/x' }] } },
+    { timestamp: at(1), type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<environment_context> https://noise.example.test/' }] } },
+    { timestamp: at(2), type: 'event_msg', payload: { type: 'agent_message', message: 'See https://codex.example.test/answer' } },
     { timestamp: at(3), type: 'response_item', payload: { type: 'function_call_output', output: [{ type: 'input_text', text: 'ok' }, { type: 'input_image', image_url: url(2) }] } },
     { timestamp: at(4), type: 'event_msg', payload: { type: 'patch_apply_end', success: true, changes: {
       'D:\\Work\\new.md': { type: 'add' }, 'D:\\Work\\old.js': { type: 'update' }, 'D:\\Work\\gone.js': { type: 'delete' } } } },
@@ -101,7 +101,7 @@ const img = (n, type = 'image/png') => ({ type: 'image', source: { type: 'base64
   r = await items(codex);
   assert.deepEqual(r.images.map(i => [i.from, i.name]), [['session', ''], ['user', 'codex-clipboard-1.png']]);
   assert.deepEqual(r.files.map(f => [f.name, f.op]).sort(), [['new.md', 'write'], ['old.js', 'edit']]);
-  assert.deepEqual(r.links.map(l => l.url), ['https://codex.example.com/answer', 'https://codex.example.com/x']);
+  assert.deepEqual(r.links.map(l => l.url), ['https://codex.example.test/answer', 'https://codex.example.test/x']);
   assert.deepEqual(await image(codex, r.images[1].key), { type: 'image/png', data: png(1) });
   assert.deepEqual(await image(codex, r.images[0].key), { type: 'image/png', data: png(2) });
 
