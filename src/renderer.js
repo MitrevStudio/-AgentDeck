@@ -1489,7 +1489,9 @@ $("projects").addEventListener("scroll", () => askGitShown(true), { passive: tru
 // ---------- dividers: dragged, moved with the arrow keys, reset by a double-click ----------
 // projects | sessions sets --projects-w on <main>; projects / agents sets --agents-h and agents / terminals --terms-h on
 // the overview. Kept in localStorage. MIN_PROJECTS_H_PX: the projects section's CSS min-height (styles.css).
-const MIN_PROJECTS_PX = 200, MIN_SESSIONS_PX = 420, MIN_PROJECTS_H_PX = 120, MIN_AGENTS_PX = 80, MIN_TERMS_PX = 80, SPLITTER_STEP_PX = 16;
+// MIN_SETUP_REST_PX: what stays beside the sidebar while the agent setup panel is open - the terminals' and the panel's
+// least widths and the two lines (styles.css, main.setup-open).
+const MIN_PROJECTS_PX = 200, MIN_SESSIONS_PX = 420, MIN_SETUP_REST_PX = 610, MIN_PROJECTS_H_PX = 120, MIN_AGENTS_PX = 80, MIN_TERMS_PX = 80, SPLITTER_STEP_PX = 16;
 const getMain = () => document.querySelector("main");
 const getOverview = () => $("sideOverview");
 const PROJECTS_SPLIT = { getHost: getMain, prop: "--projects-w", key: "agentdeck.projectsWidth" };
@@ -1535,7 +1537,8 @@ function watchSplitter(splitter, getSize, setSize, reset, keySteps) {
 function getProjectsWidth(ev, step = 0) {
   const side = document.querySelector("main > .side").getBoundingClientRect();
   const projects = (ev ? ev.clientX : side.right + step) - side.left;
-  return Math.round(Math.max(MIN_PROJECTS_PX, Math.min(projects, getMain().getBoundingClientRect().width - MIN_SESSIONS_PX)));
+  const rest = getMain().classList.contains("setup-open") ? MIN_SETUP_REST_PX : MIN_SESSIONS_PX;
+  return Math.round(Math.max(MIN_PROJECTS_PX, Math.min(projects, getMain().getBoundingClientRect().width - rest)));
 }
 const setProjectsWidth = px => setSplit(PROJECTS_SPLIT, px);
 const resetProjectsWidth = () => resetSplit(PROJECTS_SPLIT);

@@ -13,9 +13,12 @@ main {
 .splitter::after { content: ""; position: absolute; inset: 0 1px; background: transparent; transition: background .15s; }
 .splitter:hover::after, .splitter:focus-visible::after, .splitter:active::after { background: var(--accent); }
 /* Agent setup open (agent-setup-ui.js): a line and the panel on the right of the terminals, its width dragged as the
-   sidebar's is; the terminals keep at least 360px. */
+   sidebar's is. The columns always add up to the window: the terminals keep 360px, so the panel gives way first, down
+   to its 240px, and then the sidebar - 610px is those two and both lines (MIN_SETUP_REST_PX in renderer.js, MIN_W and
+   MIN_WORK in agent-setup-ui.js). */
 main.setup-open {
-  grid-template-columns: min(var(--projects-w, 280px), calc(100% - 420px)) 5px minmax(360px, 1fr) 5px min(var(--setup-w, 320px), 45%);
+  --side-w: min(var(--projects-w, 280px), calc(100% - 610px));
+  grid-template-columns: var(--side-w) 5px minmax(0, 1fr) 5px min(var(--setup-w, 320px), calc(100% - var(--side-w) - 370px));
 }
 .setup-splitter { border-right: 0; border-left: 1px solid var(--line); }
 

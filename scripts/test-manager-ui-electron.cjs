@@ -1024,6 +1024,22 @@ app.whenReady().then(async () => {
   assert.equal(await evaluate("$('agentSetupWhere').title"), 'D:/repos/parent-repo/apps/child-app');
   await capture('agent-setup');
   await captureLight('agent-setup-light');
+  // The window at its least width, with a sidebar and a panel dragged wide at a larger one: all three stay in it.
+  await evaluate("document.querySelector('main').style.setProperty('--projects-w', '700px'); document.querySelector('main').style.setProperty('--setup-w', '640px'); 0");
+  win.setSize(900, 700); await settle(200);
+  const fit = await evaluate(`(() => { const box = s => document.querySelector(s).getBoundingClientRect(), panel = box('#agentSetup'), close = box('#agentSetupClose'), refresh = box('#agentSetupRefresh');
+    return { inner: innerWidth, page: document.documentElement.scrollWidth, panelRight: panel.right, panelWidth: panel.width, closeRight: close.right, closeWidth: close.width,
+      refreshLeft: refresh.left, work: box('main > .work').width, side: box('main > .side').width,
+      closeOnTop: document.elementFromPoint(close.left + close.width / 2, close.top + close.height / 2)?.closest('#agentSetupClose') !== null }; })()`);
+  assert.ok(fit.inner <= 904, `the window is at its least width, give or take the display's scale: ${fit.inner}`);
+  assert.ok(fit.page <= fit.inner && fit.panelRight <= fit.inner + 0.5, `the panel ends inside the window: ${JSON.stringify(fit)}`);
+  assert.ok(fit.closeWidth > 0 && fit.closeRight <= fit.inner + 0.5 && fit.refreshLeft >= fit.panelRight - fit.panelWidth && fit.closeOnTop, `Refresh and Close can be reached: ${JSON.stringify(fit)}`);
+  assert.ok(fit.work >= 359.5 && fit.panelWidth >= 239.5 && fit.side >= 200, `each column keeps its least width: ${JSON.stringify(fit)}`);
+  // With the widths nobody dragged too.
+  await evaluate("document.querySelector('main').style.removeProperty('--projects-w'); document.querySelector('main').style.removeProperty('--setup-w'); 0"); await settle(100);
+  const plain = await evaluate("(() => { const box = s => document.querySelector(s).getBoundingClientRect(); return { inner: innerWidth, panelRight: box('#agentSetup').right, closeRight: box('#agentSetupClose').right, work: box('main > .work').width }; })()");
+  assert.ok(plain.panelRight <= plain.inner + 0.5 && plain.closeRight <= plain.inner + 0.5 && plain.work >= 359.5, `the default widths fit as well: ${JSON.stringify(plain)}`);
+  win.setSize(1500, 900); await settle(200);
   // Folded by hand stays folded over a refresh; a redraw of the window does not read again.
   await evaluate("document.querySelector('#agentSetupBody .as-agent[data-fold=Codex]').open = false"); await settle();
   await rescan(); await settle();

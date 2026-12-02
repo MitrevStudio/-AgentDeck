@@ -8,7 +8,9 @@
 // localStorage, as the sidebar's width is. Uses renderer.js's built, ws, watchSplitter and the helpers of common.js.
 (() => {
   const OPEN_KEY = "agentdeck.agentSetupOpen", WIDTH_KEY = "agentdeck.agentSetupWidth";
-  const MIN_W = 240, MIN_WORK = 360, STEP = 16;
+  // The panel's and the terminals' least widths and a dividing line's: the same numbers as in styles.css
+  // (main.setup-open), so a drag stops where the layout does.
+  const MIN_W = 240, MIN_WORK = 360, LINE_W = 5, STEP = 16;
   const AGENT_NAMES = { Claude: "Claude Code", Codex: "Codex", OpenCode: "OpenCode" };
   const AGENT_ICONS = { Claude: "agentClaude", Codex: "agentCodex", OpenCode: "agentOpenCode" };
   const KINDS = ["skill", "command", "agent", "hook", "mcp", "plugin", "error"];
@@ -170,7 +172,7 @@
   function getWidth(ev, step = 0) {
     const box = main.getBoundingClientRect(), side = document.querySelector("main > .side").getBoundingClientRect();
     const width = ev ? box.right - ev.clientX : panel.getBoundingClientRect().width + step;
-    return Math.round(Math.max(MIN_W, Math.min(width, box.right - side.right - MIN_WORK)));
+    return Math.round(Math.max(MIN_W, Math.min(width, box.right - side.right - MIN_WORK - 2 * LINE_W)));
   }
   watchSplitter(splitter, getWidth, setWidth, resetWidth, { ArrowLeft: STEP, ArrowRight: -STEP });
   const savedWidth = Number(store.get(WIDTH_KEY));
