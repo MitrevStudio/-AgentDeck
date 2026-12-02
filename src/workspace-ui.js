@@ -129,6 +129,18 @@ async function attachView(id, view) {
   view.queue.forEach(chunk => writeAfter(view, chunk.data, chunk.end, chunk.replay === true));
   view.queue = [];
 }
+// A web address in a terminal was clicked: one in its text (the web links addon), or one a program put behind some
+// text of its own (OSC 8). It opens at once, where Settings say (main.js openLink: the system's browser or a window
+// of AgentDeck's). The text of an OSC 8 link may say anything, so the address itself shows while the pointer is on it.
+// A double click is one opening, not two.
+let lastTermLink = { uri: "", at: 0 };
+function openTermLink(uri) {
+  if (!/^https?:\/\//i.test(uri)) return;
+  const now = Date.now();
+  if (uri === lastTermLink.uri && now - lastTermLink.at < 600) return;
+  lastTermLink = { uri, at: now };
+  window.terminals.openLink(uri).catch(e => toast(e.message, true));
+}
 function createTermView(id) {
   const host = document.createElement("div");
   host.className = "term-host";
@@ -139,6 +151,7 @@ function createTermView(id) {
     scrollback: 10000,
     theme: getTermTheme(),
     minimumContrastRatio: getTermMinContrast(),
+    linkHandler: { activate: (_e, uri) => openTermLink(uri), hover: (_e, uri) => { host.title = uri; }, leave: () => { host.removeAttribute("title"); } },
     allowProposedApi: true // term.unicode, below
   });
   const fit = new FitAddon.FitAddon();
@@ -148,6 +161,7 @@ function createTermView(id) {
   // lines starting at the right edge and cut on the left.
   term.loadAddon(new Unicode11Addon.Unicode11Addon());
   term.unicode.activeVersion = "11";
+  term.loadAddon(new WebLinksAddon.WebLinksAddon((_e, uri) => openTermLink(uri)));
   term.open(host);
   term.attachCustomKeyEventHandler(e => handleTermKey(term, e, id));
   term.onData(d => window.terminals.input(id, d));

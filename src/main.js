@@ -1360,6 +1360,11 @@ function showManager() {
     webPreferences: { preload: PRELOAD, contextIsolation: true, nodeIntegration: false }
   });
   managerWin.webContents.on("did-finish-load", () => managerWin?.webContents.setZoomFactor(prefs.get().uiScale));
+  // Nothing opens a window from this page on its own: a link that would goes where links go (openLink).
+  managerWin.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/i.test(url)) Promise.resolve().then(() => openLink(url)).catch(err => console.error("Could not open the link:", err.message));
+    return { action: "deny" };
+  });
   managerWin.loadFile(path.join(__dirname, "index.html"));
   meetings.watchSessionEnd(managerWin); // Windows logging off or shutting down: no before-quit
   managerWin.on("closed", () => {
@@ -1372,6 +1377,22 @@ function showManager() {
       balloon(t(`tray.background.${body}`, { hotkey: hotkeyLabel() }), { title: t("tray.background.title") });
     }
   });
+}
+// ---------- links ----------
+// A web address clicked in a terminal (workspace-ui.js) opens where the user chose (prefs "linksIn"): in the system's
+// browser, or in a window of AgentDeck's own. Only http and https: the address may come from a program on another
+// computer, and any other scheme would start whatever is registered for it. The window is a plain browser page - no
+// preload, sandboxed, with cookies of its own (kept between runs) - so a site reaches nothing of AgentDeck's.
+async function openLink(address) {
+  let url;
+  try { url = new URL(address); } catch { throw new Error(t("errors.invalidData")); }
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error(t("errors.invalidData"));
+  if (prefs.get().linksIn !== "app") { await shell.openExternal(url.href); return; }
+  const win = new BrowserWindow({
+    width: 1200, height: 820, autoHideMenuBar: true, icon: makeIcon(64),
+    webPreferences: { partition: "persist:links", sandbox: true, contextIsolation: true, nodeIntegration: false }
+  });
+  win.loadURL(url.href).catch(err => console.error("Could not load the link:", err.message));
 }
 // ---------- tray ----------
 // Clicking a balloon acts on it: one about a failed recording retries it, one about an update downloads or installs
@@ -1698,6 +1719,8 @@ function registerIpc() {
   });
   // Stop: the terminal ends on its computer, for every device (asked first in the window).
   handle("terminal:stop", id => stopTerm(text(id, 64)));
+  // A link clicked in a terminal.
+  handle("link:open", url => openLink(text(url, 8192)));
   // The "Ports" menu of a pane (listPorts, portAddress above). The list is read when the menu opens, never on a timer.
   handle("ports:forwards", () => forwardsView());
   handle("ports:list", id => listPorts(text(id, 64)));

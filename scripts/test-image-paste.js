@@ -26,6 +26,7 @@ const ctx = vm.createContext({
   },
   FitAddon: { FitAddon: class {} },
   Unicode11Addon: { Unicode11Addon: class {} },
+  WebLinksAddon: { WebLinksAddon: class {} },
   toast: message => errors.push(message),
 });
 vm.runInContext(source.slice(0, source.indexOf('// The same keys when the keyboard')), ctx);

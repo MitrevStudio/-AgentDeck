@@ -7,7 +7,7 @@
 //
 // events: "changed" (snapshot, keys) - keys lists what changed: "language", "theme", "edgeHandle", "autoUpdate",
 // "newWindow", "sessionsIn", "autoCompact", "autoCompactTokens", "terminalFontSize", "uiScale", "editor", "gitScope",
-// "agentLoad", "taskbarMonitor", "taskbarNet", "taskbarCpu", "taskbarMemory".
+// "agentLoad", "taskbarMonitor", "taskbarNet", "taskbarCpu", "taskbarMemory", "linksIn".
 const { app, nativeTheme } = require("electron");
 const { EventEmitter } = require("node:events");
 const settings = require("./voice/settings");
@@ -28,9 +28,11 @@ const UI_SCALES = [0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5];
 const EDITORS = ["vscode", "idea"];
 // Which repositories the Git panel lists (git-panel.js): those an open terminal is in, or all in the projects.
 const GIT_SCOPES = ["open", "all"];
+// Where a link clicked in a terminal opens (main.js openLink): the system's browser, or a window of AgentDeck's own.
+const LINKS_IN = ["system", "app"];
 
 const prefs = new EventEmitter();
-const state = { language: "bg", theme: themes.DEFAULT, edgeHandle: process.platform === "win32", autoUpdate: true, newWindow: true, sessionsIn: "tabs", autoCompact: false, autoCompactTokens: 150000, dayView: false, notify: null, terminalFontSize: 16, uiScale: 1, editor: "vscode", gitScope: "open" };
+const state = { language: "bg", theme: themes.DEFAULT, edgeHandle: process.platform === "win32", autoUpdate: true, newWindow: true, sessionsIn: "tabs", autoCompact: false, autoCompactTokens: 150000, dayView: false, notify: null, terminalFontSize: 16, uiScale: 1, editor: "vscode", gitScope: "open", linksIn: "system" };
 let sessionsInChosen = false; // the user picked where sessions open (settings or the tray menu)
 let autoCompactTokensChosen = false; // the user picked a compaction threshold, so a stale old default is ignored
 let handleX = 0.5; // the edge handle's centre, as a fraction of the display width
@@ -58,7 +60,7 @@ const get = () => ({
   ...state, resolvedTheme: resolvedTheme(), themeId: themeId(), dev: !app.isPackaged,
   windows: process.platform === "win32",
   themes: THEMES.map(id => ({ id, group: themes.get(id)?.group ?? "app" })),
-  terminalFontSizes: TERMINAL_FONT_SIZES, uiScales: UI_SCALES, autoCompactSizes: AUTO_COMPACT_TOKENS, editors: EDITORS, gitScopes: GIT_SCOPES,
+  terminalFontSizes: TERMINAL_FONT_SIZES, uiScales: UI_SCALES, autoCompactSizes: AUTO_COMPACT_TOKENS, editors: EDITORS, gitScopes: GIT_SCOPES, linkTargets: LINKS_IN,
   autoCompactChosen: autoCompactTokensChosen
 });
 // The theme's --bg, for windows until their page paints.
@@ -94,6 +96,7 @@ function load() {
     state.autoCompact = auto.on !== false;
   }
   if (TERMINAL_FONT_SIZES.includes(term.fontSize)) state.terminalFontSize = term.fontSize;
+  if (LINKS_IN.includes(term.linksIn)) state.linksIn = term.linksIn;
   if (UI_SCALES.includes(ui.scale)) state.uiScale = ui.scale;
   if (EDITORS.includes(ui.editor)) state.editor = ui.editor;
   if (isObj(root.git) && GIT_SCOPES.includes(root.git.scope)) state.gitScope = root.git.scope;
@@ -166,6 +169,10 @@ async function set(patch) {
     state.editor = patch.editor;
     keys.push("editor");
   }
+  if (LINKS_IN.includes(patch.linksIn) && patch.linksIn !== state.linksIn) {
+    state.linksIn = patch.linksIn;
+    keys.push("linksIn");
+  }
   if (GIT_SCOPES.includes(patch.gitScope) && patch.gitScope !== state.gitScope) {
     state.gitScope = patch.gitScope;
     keys.push("gitScope");
@@ -219,6 +226,7 @@ function save() {
       sessionsIn: state.sessionsIn,
       sessionsInChosen: sessionsInChosen || undefined,
       fontSize: state.terminalFontSize,
+      linksIn: state.linksIn,
       autoCompact: { on: state.autoCompact, tokens: state.autoCompactTokens, chosen: autoCompactTokensChosen || undefined }
     },
     dayView: { show: state.dayView },
@@ -229,4 +237,4 @@ function save() {
   }).catch(e => console.error("Could not save settings:", e.message));
 }
 
-module.exports = Object.assign(prefs, { load, get, set, handlePosition, handleDisplayId, setHandlePosition, background, LANGUAGES, THEMES, SESSIONS_IN, TERMINAL_FONT_SIZES, UI_SCALES, EDITORS });
+module.exports = Object.assign(prefs, { load, get, set, handlePosition, handleDisplayId, setHandlePosition, background, LANGUAGES, THEMES, SESSIONS_IN, TERMINAL_FONT_SIZES, UI_SCALES, EDITORS, LINKS_IN });
