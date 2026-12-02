@@ -39,6 +39,7 @@ const { resolveFolder } = require("../host/project-folder");
 const { getProject, addProject } = require("../host/registry");
 const { createFiles } = require("../host/files");
 const { createFileOffers } = require("../host/file-offers");
+const { readAgentSetup } = require("../host/agent-setup");
 // The most of one message a peer may ask sessions.preview for. A preview is six messages: at this bound it is at
 // most about 100 000 characters (a few hundred kilobytes for text that is not Latin) - still quick over a mobile
 // link, which carries it through the relay in 32 KB pieces - and all but the longest answers fit whole.
@@ -136,7 +137,8 @@ function createServed({ host, env = async () => terminalEnv(process.env), info =
     // files: 1 - its files are listed, read, changed and taken (files.*, docs/FILES.md); trash: 1 - what is
     // deleted goes to the system's bin, 0 - for good.
     // projects: 1 - it takes a folder of its own as a project from a peer (projects.add).
-    "host.info": () => ({ ...(links?.self() || {}), code: undefined, platform: process.platform, home: host.home, agents: sessions.get()?.agents || [], terminals: 2, ports: 1, projects: 1, files: 1, trash: files.hasTrash ? 1 : 0, ...info() }),
+    // agentSetup: 1 - it says what each agent loads in a folder of its own (agentSetup.get, docs/AGENT-SETUP.md).
+    "host.info": () => ({ ...(links?.self() || {}), code: undefined, platform: process.platform, home: host.home, agents: sessions.get()?.agents || [], terminals: 2, ports: 1, projects: 1, files: 1, agentSetup: 1, trash: files.hasTrash ? 1 : 0, ...info() }),
     // {path}: a folder of this computer listed as a project here, so a peer has somewhere to work on a computer that
     // lists nothing yet. The path is the peer's own typing (it sees none of the folders here): project-folder.js takes
     // it only when it is a whole path to a folder that exists (folderNotAbsolute, folderMissing, notFolder). Nothing
@@ -293,6 +295,8 @@ function createServed({ host, env = async () => terminalEnv(process.env), info =
     "files.abort": (p, peer) => files.abort(peer.id, p),
     // {offer, state: "accepted" | "declined" | "done" | "failed", error?}: a phone's word on a file offered to it.
     "files.answer": (p, peer) => offers.answer(peer.id, p),
+    // {dir}: a folder of this computer -> what each agent loads there (host/agent-setup.js). Read only.
+    "agentSetup.get": p => readAgentSetup(resolveFolder(p?.dir, { home: host.home }), { home: host.home }),
     "git.branches": p => setup.branches(str(p?.dir, 4096)),
     "setup.status": () => setup.status(),
     "setup.sshKey.generate": () => setup.generateKey(),

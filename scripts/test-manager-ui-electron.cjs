@@ -77,12 +77,23 @@ const FIXTURE = `(() => {
       fx.data = { ...fx.data, registry: { ...fx.data.registry, projects: [...fx.data.registry.projects, p] } };
       return { key: 'node:' + node + ':' + p.path, name: p.name, path: p.path, added: true, registry: fx.data.registry };
     },
+    // Agent setup (agent-setup-ui.js): what the page asked main for, and the answer.
+    getAgentSetup: async (node, dir) => { (fx.setupAsked ||= []).push([node, dir]); return fx.setupAnswer; },
     copyText: async text => { fx.copied.push(text); }, gitQuery: async () => ({ status: fx.git.repos.r1, branches: ['main'], remotes: ['origin'], worktrees: [], operation: '' })
   };
   // Answers come a moment later, as over IPC: never within the turn that asked.
   const later = fn => (...args) => new Promise(resolve => setTimeout(() => resolve(fn(...args)), 1));
   const SYNC = new Set(['input', 'resize', 'onChanged']);
   const bridge = handlers => new Proxy({}, { get: (_t, name) => (String(name).startsWith('on') ? cb => { fx.cbs[name] = cb; } : SYNC.has(name) ? handlers[name] : later(handlers[name] || (() => null))) });
+  const item = (kind, name, description, level, extra = {}) => ({ kind, name, description, level, file: "C:/Users/demo/.claude/" + name, ...extra });
+  fx.setupAnswer = { value: { dir: "C:/work/agentdeck", at: now, agents: [
+    { agent: "Claude", project: [item("skill", "build", "Build the app and its installer for Windows", "project"), item("hook", "Stop", "say done", "project", { event: "Stop", matcher: "" }),
+      item("mcp", "shared", "node server.js", "local", { transport: "stdio", envKeys: ["SAMPLE_API_KEY"], overrides: [{ level: "user", file: "C:/Users/demo/.claude.json" }] }),
+      item("error", "settings.local.json", "Unexpected token b in JSON at position 2", "local")],
+    global: [item("skill", "deploy", "Deploy a build to the staging server, then run the smoke tests and report back with a long description that must end in an ellipsis", "user", { overrides: [{ level: "project", file: "C:/work/agentdeck/.claude/skills/deploy/SKILL.md" }] }),
+      item("command", "team:lint", "Lint the changed files", "user"), item("agent", "helper", "A helper subagent", "user"), item("plugin", "sample@market", "Sample plugin", "user", { version: "1.0.0" })] },
+    { agent: "Codex", project: [item("mcp", "docs", "project-docs", "project", { transport: "stdio", untrusted: true })], global: [item("command", "prompts:draft", "Draft a note", "user", { deprecated: true })] },
+    { agent: "OpenCode", project: [], global: [] }] } };
   window.manager = bridge(answers);
   window.terminals = bridge({
     getWorkspace: async () => fx.ws, attach: async id => { fx.attached.push(id); return { scrollback: 'agentdeck $ ', end: 12, ...(fx.sizes[id] || {}) }; }, input() {}, resize(id, cols, rows) { fx.resized.push([id, cols, rows]); },
@@ -154,6 +165,7 @@ app.whenReady().then(async () => {
   assert.equal(await evaluate("[...document.querySelectorAll('#agents .agroup')].at(-1).textContent"), 'Ready');
   assert.equal(await evaluate("$('sideTerms').hidden"), true, 'no Terminals section while the only terminal is an agent listed above');
   await capture('manager');
+
 
   // A rescan and a state change elsewhere leave the unchanged rows - and their spinners - as the elements they were.
   await evaluate("window.keptSpinner = document.querySelector('#agents .agent[data-key=\"Claude:s2\"] .spinner'); window.keptRow = document.querySelector('#projects .proj[data-path=\"C:/work/docs\"]'); window.keptPaneButton = document.querySelector('[data-ws=split-right]')");
@@ -998,6 +1010,32 @@ app.whenReady().then(async () => {
     await capture('device-menu');
     await click('#projectView');
   }
+
+  // ---------- agent setup (agent-setup-ui.js): opened from the top bar, read for the shown project, closed again ----------
+  assert.equal(await evaluate("$('agentSetup').hidden"), true, 'closed at first');
+  await click('#agentSetupBtn'); await settle(100);
+  // The project of the focused pane on this computer: by now the nested child project of the steps above.
+  assert.deepEqual(await evaluate("fx.setupAsked"), [["", "D:/repos/parent-repo/apps/child-app"]], "read on this computer for the focused pane's project");
+  assert.deepEqual(await evaluate("[$('agentSetup').hidden, $('agentSetupBtn').getAttribute('aria-pressed'), localStorage.getItem('agentdeck.agentSetupOpen')]"), [false, 'true', '1']);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('#agentSetupBody .as-agent')].map(d => [d.dataset.fold, d.open])"), [["Claude", true], ["Codex", true], ["OpenCode", false]], 'an agent with nothing starts folded');
+  assert.equal(await evaluate("document.querySelectorAll('#agentSetupBody .as-row').length"), 10);
+  assert.equal(await evaluate("document.querySelector('#agentSetupBody .as-row .as-mark.win') !== null"), true, 'the winner is marked');
+  assert.match(await evaluate("[...document.querySelectorAll('#agentSetupBody .as-row')].find(r => r.textContent.includes('shared')).title"), /SAMPLE_API_KEY/);
+  assert.equal(await evaluate("$('agentSetupWhere').title"), 'D:/repos/parent-repo/apps/child-app');
+  await capture('agent-setup');
+  await captureLight('agent-setup-light');
+  // Folded by hand stays folded over a refresh; a redraw of the window does not read again.
+  await evaluate("document.querySelector('#agentSetupBody .as-agent[data-fold=Codex]').open = false"); await settle();
+  await rescan(); await settle();
+  assert.equal(await evaluate("fx.setupAsked.length"), 1, 'the same project is not read again');
+  await click('#agentSetupRefresh'); await settle(100);
+  assert.equal(await evaluate("fx.setupAsked.length"), 2);
+  assert.equal(await evaluate("document.querySelector('#agentSetupBody .as-agent[data-fold=Codex]').open"), false);
+  // An older computer, or an error, is said in the panel.
+  await evaluate("fx.setupAnswer = { error: 'failed', message: 'Boom' }"); await click('#agentSetupRefresh'); await settle(100);
+  assert.match(await evaluate("$('agentSetupBody').textContent"), /Boom/);
+  await click('#agentSetupClose');
+  assert.deepEqual(await evaluate("[$('agentSetup').hidden, document.querySelector('main').classList.contains('setup-open'), localStorage.getItem('agentdeck.agentSetupOpen')]"), [true, false, null]);
 
   await settle(3200);
   assert.equal(await evaluate("document.querySelectorAll('.toast-item').length"), 0, 'messages leave by themselves');

@@ -12,6 +12,12 @@ main {
 .splitter { position: relative; cursor: col-resize; outline: none; touch-action: none; background: var(--panel); border-right: 1px solid var(--line); }
 .splitter::after { content: ""; position: absolute; inset: 0 1px; background: transparent; transition: background .15s; }
 .splitter:hover::after, .splitter:focus-visible::after, .splitter:active::after { background: var(--accent); }
+/* Agent setup open (agent-setup-ui.js): a line and the panel on the right of the terminals, its width dragged as the
+   sidebar's is; the terminals keep at least 360px. */
+main.setup-open {
+  grid-template-columns: min(var(--projects-w, 280px), calc(100% - 420px)) 5px minmax(360px, 1fr) 5px min(var(--setup-w, 320px), 45%);
+}
+.setup-splitter { border-right: 0; border-left: 1px solid var(--line); }
 
 /* ---------- sidebar ---------- */
 .side { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--panel); }
@@ -395,3 +401,46 @@ button.machine-name:hover { color: var(--accent); }
 /* Keep unavailable projects in their saved position without implying live activity. */
 .proj.offline .proj-row { opacity: .5; }
 .proj.offline .pmono { filter: grayscale(1); }
+
+/* ---------- agent setup (agent-setup-ui.js) ---------- */
+.setup-panel { min-width: 0; }
+#agentSetupBtn { width: 28px; height: 28px; }
+#agentSetupBtn .i { width: 16px; height: 16px; }
+#agentSetupBtn.on { color: var(--accent); background: var(--accent-weak); }
+.setup-sec { flex: 1; }
+.setup-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--faint); }
+.setup-list { padding-top: 2px; }
+.as-agent, .as-group { margin: 0 0 2px; }
+.as-agent > summary, .as-group > summary {
+  display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px 0 4px; border-radius: var(--r-sm);
+  list-style: none; cursor: pointer; user-select: none;
+}
+.as-agent > summary::-webkit-details-marker, .as-group > summary::-webkit-details-marker { display: none; }
+.as-agent > summary:hover, .as-group > summary:hover { background: var(--panel-2); }
+.as-agent > summary .i:not(.git-chevron .i) { width: 15px; height: 15px; flex: none; }
+.as-agent > summary strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 550; }
+.as-agent .grow { flex: 1; }
+.as-group { margin-left: 12px; }
+.as-group > summary { height: 26px; font-size: 11.5px; font-weight: 600; color: var(--muted); }
+.as-group > summary .git-count { margin-left: auto; }
+.as-kind { padding: 6px 8px 2px 24px; font-size: 10.5px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
+.as-n { font-variant-numeric: tabular-nums; letter-spacing: 0; }
+.as-row { display: flex; align-items: center; gap: 6px; min-width: 0; height: 26px; padding: 0 8px 0 22px; border-radius: var(--r-sm); font-size: 12.5px; }
+.as-row:hover { background: var(--panel-2); }
+.as-row.dim .as-name { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--faint); }
+.as-row.err .as-icon, .as-row.err .as-name { color: var(--danger); }
+.as-icon { display: inline-flex; flex: none; color: var(--faint); }
+.as-icon .i { width: 14px; height: 14px; }
+.as-name { flex: 0 1 auto; min-width: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.as-desc { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--faint); }
+.as-mark {
+  flex: none; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 5px; line-height: 16px;
+  border-radius: var(--r-pill); background: var(--panel-2); color: var(--muted); font-size: 10.5px; font-weight: 600;
+}
+.as-mark.win { background: var(--accent-weak); color: var(--accent); }
+.as-mark.off { color: var(--wait); }
+.as-none { padding: 4px 8px 6px 26px; font-size: 12px; color: var(--faint); }
+.as-note { display: flex; align-items: flex-start; gap: 8px; padding: 14px 10px; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+.as-note.err { color: var(--danger); }
+.as-note .i { flex: none; width: 15px; height: 15px; margin-top: 1px; }
+.as-foot { padding: 10px 8px 4px; font-size: 11px; color: var(--faint); }

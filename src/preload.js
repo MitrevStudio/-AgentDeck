@@ -39,6 +39,8 @@ contextBridge.exposeInMainWorld("manager", {
   onUsageChanged: cb => ipcRenderer.on("usage:changed", (_e, u) => cb(u)),
   getPreview: (agent, id) => ipcRenderer.invoke("session:preview", agent, id),
   getGitDiff: (node, root, file) => ipcRenderer.invoke("git:diff", node, root, file),
+  // What each agent loads in a project (host/agent-setup.js): { value } or { error, message }. Read only.
+  getAgentSetup: (node, dir) => ipcRenderer.invoke("agentSetup:get", node, dir),
   gitQuery: (node, params) => ipcRenderer.invoke('git:query', node, params),
   gitExecute: (node, params) => ipcRenderer.invoke('git:execute', node, params),
   gitOpenFile: (node, root, file) => ipcRenderer.invoke('git:open-file', node, root, file),
