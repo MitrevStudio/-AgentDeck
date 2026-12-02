@@ -282,7 +282,9 @@ app.whenReady().then(async () => {
   assert.equal(await evaluate("document.querySelector('.size-chip').textContent"), '120×32 · StudioPc');
   assert.equal(await evaluate("document.querySelector('.pane').classList.contains('sized')"), true);
   assert.deepEqual(await evaluate("(() => { const v = termViews.get('x1').term; return [v.cols, v.rows]; })()"), [120, 32], "the terminal is drawn in the size it has there");
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('.pane-tools [data-ws]')].map(b => b.dataset.ws)"), ['split-right', 'split-down', 'ports', 'items', 'take-size', 'stop', 'close-pane']);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.pane-tools [data-ws]')].map(b => b.dataset.ws)"), ['split-right', 'split-down', 'keep-warm', 'ports', 'items', 'take-size', 'stop', 'close-pane']);
+  // "Keep the cache warm": a Claude session in a terminal of this computer has the button, off until asked for.
+  assert.deepEqual(await evaluate("(b => [b.classList.contains('on'), b.getAttribute('aria-pressed'), b.title.startsWith('Keep the cache warm')])(document.querySelector('[data-ws=keep-warm]'))"), [false, 'false', true]);
   assert.equal(await evaluate("document.querySelector('[data-ws=stop]').classList.contains('danger')"), true);
   assert.equal(await evaluate("document.querySelector('[data-ws=close-pane]').title"), 'Hide the pane (Ctrl+Shift+W) · the terminal keeps running');
   assert.equal(await evaluate("document.querySelector('.wtab [data-ws=close-tab]').title"), 'Hide the tab');

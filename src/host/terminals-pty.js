@@ -127,10 +127,15 @@ function createTerminals({ userDataDir = "", onData, onExit, onChange, onResize 
   }
   function input(id, data) {
     const terminal = terminals.get(id);
-    if (terminal) terminal.lastInputAt = Date.now();
+    if (terminal) {
+      terminal.lastInputAt = Date.now();
+      terminal.draft = data !== "\r";
+    }
     type(id, data);
   }
   const getLastInputAt = id => terminals.get(id)?.lastInputAt || 0;
+  // As terminals.js: the user's last typing was anything but a lone Enter.
+  const hasDraft = id => terminals.get(id)?.draft === true;
   function setNote(id, note) {
     const terminal = terminals.get(id);
     if (terminal && terminal.note !== note) {
@@ -190,7 +195,7 @@ function createTerminals({ userDataDir = "", onData, onExit, onChange, onResize 
   const getUnlinkedTabs = () => [...terminals.values()].filter(x => !x.sessionId && x.exitCode === null).map(x => ({ id: x.id, pid: x.pid }));
   const countRunning = () => [...terminals.values()].filter(x => x.exitCode === null).length;
 
-  return { open, restore, forgetEntry, input, type, getLastInputAt, setNote, resize, size, attach, close, stopAll, detachAll, link, getTabs, getUnlinkedTabs, countRunning };
+  return { open, restore, forgetEntry, input, type, getLastInputAt, hasDraft, setNote, resize, size, attach, close, stopAll, detachAll, link, getTabs, getUnlinkedTabs, countRunning };
 }
 
 module.exports = { createTerminals };

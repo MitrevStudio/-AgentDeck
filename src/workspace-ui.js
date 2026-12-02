@@ -714,13 +714,38 @@ function renderPaneHeads(tab) {
         <button class="icon-btn" data-ws="split-down" title="${esc(t("ws.splitDown"))}">${icon("splitDown")}</button>
         ${many ? `<button class="icon-btn" data-ws="reset-panes" title="${esc(t("ws.resetPanes"))}" aria-label="${esc(t("ws.resetPanes"))}">${icon("equal")}</button>` : ""}
         ${many ? `<button class="icon-btn ${tab.zoom ? "on" : ""}" data-ws="zoom" title="${esc(t(tab.zoom ? "ws.unzoom" : "ws.zoom"))}">${icon("maximize")}</button>` : ""}
-        ${getPortsButtonHtml(x)}${getFilesButtonHtml(x)}${typeof getSessionItemsButtonHtml === "function" ? getSessionItemsButtonHtml(x) : ""}
+        ${getKeepWarmButtonHtml(x)}${getPortsButtonHtml(x)}${getFilesButtonHtml(x)}${typeof getSessionItemsButtonHtml === "function" ? getSessionItemsButtonHtml(x) : ""}
         ${foreign ? `<button class="icon-btn on" data-ws="take-size" title="${esc(t("term.useMySize"))}" aria-label="${esc(t("term.useMySize"))}">${icon("fit")}</button>` : ""}
         <button class="icon-btn danger" data-ws="stop" title="${esc(t("term.stopAll"))}" aria-label="${esc(t("term.stopAll"))}">${icon("stop")}</button>
         <button class="icon-btn" data-ws="close-pane" title="${esc(t("ws.closePane"))}" aria-label="${esc(t("ws.closePane"))}">${icon("x")}</button>`);
   });
   // The "Session" part of the panel on the right follows the focus, and the session the pane runs (session-items-ui.js).
   if (typeof syncSessionItems === "function") syncSessionItems();
+}
+// A pane's "Keep the cache warm" button (keep-warm.js in main): only a running Claude session in a terminal of this
+// computer has one. While it is on, its tooltip says what the session last reported of its cache.
+// It also says how long the cache lives, as that is what each hour of keeping it warm costs: what the session itself
+// reported (from its report to the expiry: an hour's cache was reported with more than a few minutes left), else what
+// the plan gives - an hour with a subscription, five minutes with an API key or beyond the plan's limit.
+const SHORT_CACHE_MS = 6 * 60 * 1000;
+function getCacheLifeText(c) {
+  if (c?.cache?.warm && c.at > 0 && c.cache.expiresAt > c.at) return t(c.cache.expiresAt - c.at > SHORT_CACHE_MS ? "term.keepWarm.life.hour" : "term.keepWarm.life.short");
+  return t(window.prefs?.claudePlan ? "term.keepWarm.life.hourPlan" : "term.keepWarm.life.unknown");
+}
+function getKeepWarmButtonHtml(x) {
+  if (!x || x.node || x.exited || x.agent !== "Claude" || !x.sessionId) return "";
+  const c = typeof contextBySession !== "undefined" ? contextBySession.get(`${x.agent}:${x.sessionId}`) : null;
+  let title = `${t("term.keepWarm.off")}\n${getCacheLifeText(c)}`;
+  if (x.keepWarm) {
+    const cache = c?.cache;
+    const state = !cache ? t("term.keepWarm.unknown")
+      : cache.warm && Date.now() < cache.expiresAt ? t("term.keepWarm.until", { at: I18N.formatTime(cache.expiresAt) }) : t("term.keepWarm.cold");
+    title = `${t("term.keepWarm.on")}\n${state}\n${getCacheLifeText(c)}`;
+  }
+  return `<button class="icon-btn ${x.keepWarm ? "on" : ""}" data-ws="keep-warm" title="${esc(title)}" aria-label="${esc(t("term.keepWarm.label"))}" aria-pressed="${x.keepWarm ? "true" : "false"}">${icon("flame")}</button>`;
+}
+function toggleKeepWarm(id) {
+  window.terminals.keepWarm(id, !getTerminal(id)?.keepWarm).catch(e => toast(e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ""), true));
 }
 // ---------- ports (docs/PORT-FORWARDING.md 3) ----------
 // A pane's "Ports" button: what listens on the terminal's computer, opened in the browser here - forwarded first when
@@ -986,6 +1011,7 @@ $("panes").addEventListener("click", e => {
     if (btn.dataset.ws === "zoom") return runWorkspace("zoom", { tab: tab.id });
     if (btn.dataset.ws === "close-pane") return closePane(term);
     if (btn.dataset.ws === "take-size") return takeSize(term);
+    if (btn.dataset.ws === "keep-warm") return toggleKeepWarm(term);
     if (btn.dataset.ws === "stop") return stopTerm(term);
   };
   // A pane's buttons act on that pane: it is focused first.
