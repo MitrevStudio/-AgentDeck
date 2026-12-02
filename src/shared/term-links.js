@@ -1,6 +1,7 @@
 // A picture's path in a terminal's text (workspace-ui.js makes it a link that opens the picture): where such paths
 // are in a line, and which whole paths of the terminal's computer one of them may mean. Pure; a classic script of the
-// manager's page, and a module for the tests.
+// manager's page, and a module for the tests and for the host, which finds the pictures a prompt names in the same
+// way (host/session-items.js) - so it is kept where the headless host's files are.
 //
 // An agent seldom writes the whole path. It names a folder once ("The pictures are in .ai/shots/:") and then the
 // files alone, and it may work in another folder than the terminal started in (a worktree it names somewhere near).

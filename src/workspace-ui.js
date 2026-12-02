@@ -141,7 +141,7 @@ function openTermLink(uri) {
   lastTermLink = { uri, at: now };
   window.terminals.openLink(uri).catch(e => toast(e.message, true));
 }
-// A picture's path in a terminal's text is a link (term-links.js): a click shows the picture, read from the computer
+// A picture's path in a terminal's text is a link (shared/term-links.js): a click shows the picture, read from the computer
 // the terminal runs on - this one or another - in the dialog of "Files" (files-ui.js previewFile). The path is seldom
 // whole, so the lines around it say where else to look (imageCandidates), and that computer is asked which of the
 // few paths is a file. A path the program's own interface broke over two rows is not one line to xterm, and is no link.

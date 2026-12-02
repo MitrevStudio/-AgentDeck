@@ -84,6 +84,7 @@ const FIXTURE = `(() => {
       (fx.itemsAsked ||= []).push([node, agent, id]);
       return fx.itemsHold ? new Promise(resolve => { fx.itemsRelease = () => resolve(fx.itemsAnswer ?? null); }) : fx.itemsAnswer ?? null;
     },
+    getSessionImage: async (node, agent, id, key) => { (fx.imagesAsked ||= []).push(key); return fx.imageData || ''; },
     copyText: async text => { fx.copied.push(text); }, gitQuery: async () => ({ status: fx.git.repos.r1, branches: ['main'], remotes: ['origin'], worktrees: [], operation: '' })
   };
   // Answers come a moment later, as over IPC: never within the turn that asked.
@@ -101,6 +102,8 @@ const FIXTURE = `(() => {
     { agent: "OpenCode", project: [], global: [] }] } };
   window.manager = bridge(answers);
   window.terminals = bridge({
+    // A web address opened from the page (a terminal's link, or one of a session's): what main was asked to open.
+    openLink: async uri => { (fx.linksOpened ||= []).push(uri); return true; },
     getWorkspace: async () => fx.ws, attach: async id => { fx.attached.push(id); return { scrollback: 'agentdeck $ ', end: 12, ...(fx.sizes[id] || {}) }; }, input() {}, resize(id, cols, rows) { fx.resized.push([id, cols, rows]); },
     stop: async id => { fx.stopped.push(id); return true; }, setView: async patch => { fx.views.push(patch); }, takeSize: async id => { fx.taken.push(id); return true; },
     // The "Ports" menu: what main would answer for the pane's terminal, and what the page asked for.
@@ -1077,7 +1080,45 @@ app.whenReady().then(async () => {
   await evaluate("fx.itemsAnswer = { error: '<b id=\"siBad\">x</b>' }; 0");
   await click('#panelTabs [data-panel-tab="setup"]'); await click('#panelTabs [data-panel-tab="session"]'); await settle(100);
   assert.deepEqual(await evaluate("[document.querySelector('#siBad') === null, document.querySelector('#sessionItems .si-note')?.textContent]"), [true, 'The session could not be read.']);
-  await evaluate("fx.itemsAnswer = null; 0");
+  // Pictures: one kept in the transcript gets its thumbnail; one only named by its path is not read until opened.
+  const dot = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+  const named = 'D:/repos/parent-repo/apps/child-app/shots/named one.png', written = 'D:/repos/parent-repo/apps/child-app/notes/PLAN.md';
+  await evaluate(`fx.imageData = ${JSON.stringify(dot)}; fx.previewAsked = [];
+    window.files = { preview: async (node, path) => { fx.previewAsked.push([node, path]); return { value: /\\.png$/.test(path) ? { kind: 'image', data: fx.imageData } : { kind: 'markdown', text: '# Plan' } }; } };
+    fx.itemsAnswer = { images: [{ key: '10.20.m.0', at: ${itemsAt}, from: 'user', type: 'image/png', bytes: 70, path: '', name: '' }, { key: '', at: ${itemsAt - 1000}, from: 'user', type: '', bytes: 0, path: ${JSON.stringify(named)}, name: 'named one.png' }],
+      files: [{ path: ${JSON.stringify(written)}, name: 'PLAN.md', op: 'write', at: ${itemsAt}, n: 1 }], links: [{ url: 'https://example.test/docs/page', from: 'user', at: ${itemsAt} }] }; 0`);
+  await click('#panelTabs [data-panel-tab="setup"]'); await click('#panelTabs [data-panel-tab="session"]'); await settle(100);
+  await click('#sessionItems [data-tab="images"]'); await settle(300);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('#sessionItems .si-pic')].map(el => [el.querySelector('.si-name').textContent, el.querySelector('.si-thumb img') !== null, el.querySelector('.si-thumb svg') !== null, el.querySelector('.spinner') !== null, el.classList.contains('gone')])"),
+    [['Pasted picture', true, false, false, false], ['named one.png', false, true, false, false]], 'a thumbnail from the transcript, a sign for a path');
+  assert.deepEqual(await evaluate("[fx.imagesAsked, fx.previewAsked]"), [['10.20.m.0'], []], 'no file is read for a tile');
+  await capture('session-items');
+  // Opened, the path's picture is a file of that computer: its whole path under its name, a picture's tools.
+  const previewNow = () => evaluate(`(() => { const d = $('filesPreview'), where = d.querySelector('.fpv-path'), img = d.querySelector('.fpv-body.image img');
+    return { open: d.open, title: d.querySelector('h2').textContent, path: where.textContent, tip: where.title, pathHidden: where.hidden, picture: Boolean(img?.naturalWidth), draggable: img ? img.getAttribute('draggable') : null,
+      tools: !d.querySelector('.fpv-tools').hidden, zoom: d.querySelector('[data-zoom]').textContent, kind: d.querySelector('.fpv-body').className }; })()`);
+  await click('#sessionItems .si-pic:nth-child(2)'); await settle(300);
+  assert.deepEqual(await evaluate("fx.previewAsked"), [['', named]], 'read when opened');
+  let pv = await previewNow();
+  assert.deepEqual([pv.open, pv.title, pv.path, pv.tip, pv.pathHidden, pv.picture, pv.draggable, pv.tools], [true, 'named one.png · this computer', named, named, false, true, 'false', true]);
+  assert.match(pv.zoom, /^\d+%$/);
+  // Then the transcript's picture, over it: the same dialog and tools, and no path left from the one before.
+  await evaluate("document.querySelector('#sessionItems .si-pic:nth-child(1)').click(); 0"); await settle(300);
+  pv = await previewNow();
+  assert.deepEqual([pv.open, pv.title, pv.path, pv.tip, pv.pathHidden, pv.picture, pv.draggable, pv.tools], [true, 'Pasted picture · this computer', '', '', true, true, 'false', true]);
+  assert.deepEqual(await evaluate("[fx.imagesAsked.length, fx.previewAsked.length]"), [1, 1], 'the picture read for its tile is not asked for again');
+  await click('#filesPreview [data-close]');
+  // A written file opens the same way, and a link as a terminal's does.
+  await click('#sessionItems [data-tab="files"]'); await click('#sessionItems .si-row [data-si="file"]'); await settle(200);
+  pv = await previewNow();
+  assert.deepEqual([pv.open, pv.title, pv.path, pv.pathHidden, pv.kind, pv.tools], [true, 'PLAN.md · this computer', written, false, 'fpv-body markdown', false]);
+  await click('#filesPreview [data-close]');
+  await click('#sessionItems [data-tab="links"]'); await click('#sessionItems .si-row [data-si="link"]');
+  assert.deepEqual(await evaluate("fx.linksOpened"), ['https://example.test/docs/page']);
+  await click('#sessionItems .si-row [data-si="copy"]');
+  assert.equal(await evaluate("fx.copied.at(-1)"), 'https://example.test/docs/page', 'the address can still be copied');
+  await evaluate("fx.itemsAnswer = null; delete window.files; 0");
+  await click('#sessionItems [data-tab="images"]');
   await click('#panelTabs [data-panel-tab="setup"]');
   await click('#agentSetupClose');
   assert.deepEqual(await evaluate("[$('agentSetup').hidden, document.querySelector('main').classList.contains('setup-open'), localStorage.getItem('agentdeck.agentSetupOpen')]"), [true, false, null]);

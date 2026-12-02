@@ -19,6 +19,7 @@
 }
 .si-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .si-thumb .spinner { width: 14px; height: 14px; }
+.si-thumb > .i { width: 22px; height: 22px; }
 .si-pic:hover .si-thumb, .si-pic:focus-visible .si-thumb { border-color: var(--accent-line); }
 .si-pic.gone { cursor: default; }
 .si-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }

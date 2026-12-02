@@ -16,6 +16,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { readAt, lineChunks } = require("./file-chunks");
 const { NOISE_PROMPT } = require("./session-preview");
+const { findImagePaths, imageCandidates, isWholePath } = require("../shared/term-links");
 
 const IMAGES_MAX = 400, FILES_MAX = 2000, LINKS_MAX = 1000;   // the newest are kept
 const IMAGE_BYTES_MAX = 24 * 1024 * 1024;                     // of one picture's base64
@@ -36,7 +37,7 @@ const str = v => (typeof v === "string" ? v : "");
 const baseName = p => p.split(/[\x5c/]/).pop() || p;
 
 function newState() {
-  return { offset: 0, images: [], seen: new Set(), files: new Map(), links: new Map(), tools: new Map(), pasted: [], subs: new Map(), named: new Map() };
+  return { offset: 0, images: [], seen: new Set(), files: new Map(), links: new Map(), tools: new Map(), pasted: [], subs: new Map(), named: new Map(), cwd: "" };
 }
 // ---------- what a line adds ----------
 function addImage(st, at, from, type, data, key, name) {
@@ -55,13 +56,19 @@ function addImage(st, at, from, type, data, key, name) {
   return img;
 }
 // A prompt's text that names pictures by their paths: each is listed as the user's, without a key, until the agent
-// reads it (addImage).
-const PICTURE_PATH = /(?:[A-Za-z]:[\x5c/]|\/)[^\s"'<>|*?]+\.(?:png|jpe?g|gif|webp)\b/gi;
+// reads it (addImage). The paths are found as in a terminal's text (shared/term-links.js: in quotes with blanks, not
+// inside a web address, not a file of another kind), and only one that says where the file is gets listed: a whole
+// path, or one that stands on the folder the prompt was written in (cwd) when the transcript names that folder. A
+// path of the network is never listed: opening it would ask a server the prompt chose.
+const isNetPath = p => /^[\x5c/]{2}/.test(p);
 const pathKey = p => p.replace(/\x5c/g, "/").toLowerCase();
-function addNamed(st, text, at) {
+function addNamed(st, text, at, cwd) {
   if (typeof text !== "string" || text.length > 20000) return;
-  for (const p of text.match(PICTURE_PATH) || []) {
-    if (p.length > 1024 || st.named.has(pathKey(p))) continue;
+  const folder = typeof cwd === "string" && cwd.length <= PATH_MAX && isWholePath(cwd) && !isNetPath(cwd) ? cwd : "";
+  for (const found of findImagePaths(text)) {
+    if (isNetPath(found.path)) continue;
+    const p = isWholePath(found.path) ? found.path : folder ? imageCandidates(found.path, folder)[0] : "";
+    if (!p || p.length > PATH_MAX || st.named.has(pathKey(p))) continue;
     const img = { key: "", at, from: "user", type: "", bytes: 0, path: p, name: baseName(p) };
     st.named.set(pathKey(p), img);
     st.images.push(img);
@@ -128,7 +135,7 @@ function claudeLine(st, x, where, sub) {
   if (x.type !== "user") return;
   const c = x.message?.content;
   const human = !x.origin || x.origin.kind === "human";
-  if (typeof c === "string") { if (human && !x.isMeta && !NOISE_PROMPT.test(c)) { addLinks(st, c, "user", at); addNamed(st, c, at); } return; }
+  if (typeof c === "string") { if (human && !x.isMeta && !NOISE_PROMPT.test(c)) { addLinks(st, c, "user", at); addNamed(st, c, at, x.cwd); } return; }
   if (!Array.isArray(c)) return;
   // The line after a prompt with pasted pictures names the files they came from, in their order.
   if (x.isMeta) {
@@ -140,7 +147,7 @@ function claudeLine(st, x, where, sub) {
   }
   const pasted = [];
   c.forEach((b, i) => {
-    if (b?.type === "text") { if (human && !NOISE_PROMPT.test(b.text)) { addLinks(st, b.text, "user", at); addNamed(st, b.text, at); } }
+    if (b?.type === "text") { if (human && !NOISE_PROMPT.test(b.text)) { addLinks(st, b.text, "user", at); addNamed(st, b.text, at, x.cwd); } }
     else if (b?.type === "image") { const img = addImage(st, at, "user", b.source?.media_type, b.source?.data, `${where}.m.${i}`, ""); if (img) pasted.push(img); }
     else if (b?.type === "tool_result" && Array.isArray(b.content)) {
       b.content.forEach((r, j) => {
@@ -167,8 +174,10 @@ function codexLine(st, x, where) {
   const p = x?.payload;
   if (!p) return;
   const at = time(x.timestamp);
+  // The folder the session works in, said at its start and again with every turn: a prompt's paths stand on it.
+  if (x.type === "session_meta" || x.type === "turn_context") { if (typeof p.cwd === "string") st.cwd = p.cwd; return; }
   if (x.type === "event_msg") {
-    if (p.type === "user_message") { addLinks(st, p.message, "user", at); addNamed(st, p.message, at); }
+    if (p.type === "user_message") { addLinks(st, p.message, "user", at); addNamed(st, p.message, at, st.cwd); }
     else if (p.type === "agent_message") addLinks(st, p.message, "session", at);
     else if (p.type === "patch_apply_end" && p.success !== false && p.changes && typeof p.changes === "object") {
       for (const [file, change] of Object.entries(p.changes)) if (change?.type !== "delete") addFile(st, file, change?.type === "add" ? "write" : "edit", at);

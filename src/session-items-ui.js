@@ -22,7 +22,7 @@
   let state = "";      // "" | "loading" | "none" | "offline" | "update" | "failed"
   let ask = 0, timer = 0, sig = "";
   let asking = null;   // the target whose answer is awaited
-  const pictures = new Map(); // "<session key>|<picture key or path>" -> a promise of its data: address ("" when gone)
+  const pictures = new Map(); // "<session key>|<picture key>" -> a promise of its data: address ("" when gone)
 
   const targetOf = x => (x && (x.agent === "Claude" || x.agent === "Codex") && x.sessionId
     ? { node: x.node || "", agent: x.agent, id: x.sessionId, key: `${x.node || ""}|${x.agent}|${x.sessionId}`, title: getTermTitle(x) }
@@ -112,13 +112,15 @@
     if (!list.length) { body.innerHTML = `<div class="si-note">${esc(t(`items.empty.${shownTab}`))}</div>`; return; }
     body.innerHTML = shownTab === "images" ? `<div class="si-grid">${list.map(imageHtml).join("")}</div>`
       : `<ul class="si-list">${list.map(shownTab === "files" ? fileHtml : linkHtml).join("")}</ul>`;
-    if (shownTab === "images") body.querySelectorAll(".si-pic").forEach(el => watcher.observe(el));
+    if (shownTab === "images") body.querySelectorAll(".si-pic[data-kept]").forEach(el => watcher.observe(el));
   }
   const byWhom = from => t(from === "user" ? "items.from.user" : "items.from.session");
   function imageHtml(img, i) {
     const name = img.name || t(img.from === "user" ? "items.image.pasted" : "items.image.shown");
-    return `<button type="button" class="si-pic" data-i="${i}" title="${esc(`${img.path || name}\n${byWhom(img.from)} · ${fullDate(img.at)}`)}">
-      <span class="si-thumb"><span class="spinner"></span></span>
+    // A picture kept in the transcript gets its thumbnail when it comes into view. One only named by its path is a
+    // file that may be large, far away or gone: it stands as a picture's sign until it is opened, and is read then.
+    return `<button type="button" class="si-pic" data-i="${i}"${img.key ? " data-kept" : ""} title="${esc(`${img.path || name}\n${byWhom(img.from)} · ${fullDate(img.at)}`)}">
+      <span class="si-thumb">${img.key ? "<span class=\"spinner\"></span>" : icon("image")}</span>
       <span class="si-name">${esc(name)}</span><span class="si-meta"><span class="si-from ${img.from === "user" ? "user" : ""}">${esc(byWhom(img.from))}</span>${esc(ago(img.at))}</span></button>`;
   }
   function fileHtml(f, i) {
@@ -138,12 +140,11 @@
   }
 
   // ---------- pictures ----------
-  // A picture's data: address: from the transcript by its key, or - one only named by its path - from its file.
+  // The data: address of a picture kept in the transcript, by its key.
   function picture(me, img) {
-    const key = `${me.key}|${img.key || img.path}`;
+    const key = `${me.key}|${img.key}`;
     if (pictures.has(key)) return pictures.get(key);
-    const job = (img.key ? window.manager.getSessionImage(me.node, me.agent, me.id, img.key)
-      : window.files.preview(me.node, img.path).then(r => (r?.value?.kind === "image" ? r.value.data : ""))).catch(() => "");
+    const job = window.manager.getSessionImage(me.node, me.agent, me.id, img.key).catch(() => "");
     pictures.set(key, job);
     if (pictures.size > PICTURES_KEPT) pictures.delete(pictures.keys().next().value);
     return job;
@@ -154,7 +155,7 @@
       if (!e.isIntersecting) continue;
       watcher.unobserve(e.target);
       const el = e.target, me = target, img = items?.images[Number(el.dataset.i)];
-      if (!img) continue;
+      if (!img?.key) continue;
       picture(me, img).then(data => {
         if (!el.isConnected) return;
         const thumb = el.querySelector(".si-thumb");
@@ -165,42 +166,17 @@
     }
   }, { root: box, rootMargin: "200px" });
 
-  // ---------- the preview (the Files dialog's own box: files-ui.js previewBox) ----------
-  function showBox(title) {
-    const d = previewBox(), body = d.querySelector(".fpv-body"), n = ++filesPreviewAsk;
-    d.querySelector("h2").textContent = title;
-    d.classList.add("loading");
-    body.className = "fpv-body wait";
-    body.innerHTML = `<div class="fpv-wait" role="status"><span class="spinner"></span><span>${esc(t("items.loading"))}</span></div>`;
-    if (!d.open) d.showModal();
-    return { d, body, current: () => n === filesPreviewAsk && d.open };
-  }
-  function fill(b, v) {
-    b.d.classList.remove("loading");
-    b.body.className = `fpv-body ${v.kind}`;
-    if (v.kind === "image") { b.body.innerHTML = "<img alt=\"\">"; b.body.querySelector("img").src = v.data; }
-    else if (v.kind === "markdown") b.body.innerHTML = `<div class="fpv-md">${markdownHtml(v.text)}</div>`;
-    else { b.body.innerHTML = "<pre></pre>"; b.body.querySelector("pre").textContent = v.text; }
-    b.body.scrollTop = 0;
-  }
-  async function openImage(img) {
+  // ---------- the preview (the dialog of "Files", files-ui.js) ----------
+  // A file, and a picture named by its path, open as a file of the session's computer does anywhere else - its whole
+  // path under its name, a picture with its tools. A picture kept in the transcript is no file: the same dialog,
+  // from its data.
+  const computerOf = me => (me.node ? nodeNameOf(me.node) : t("term.thisComputer"));
+  const openPath = (me, path, name) => previewFile({ node: me.node, computer: computerOf(me), path, name, showPath: true });
+  function openImage(img) {
+    const me = target;
+    if (!img.key) return openPath(me, img.path, img.name);
     const name = img.name || t(img.from === "user" ? "items.image.pasted" : "items.image.shown");
-    const b = showBox(name), data = await picture(target, img);
-    if (!b.current()) return;
-    if (!data) { b.d.close(); return toast(t("items.image.gone"), true); }
-    fill(b, { kind: "image", data });
-  }
-  async function openFile(f) {
-    const b = showBox(f.name);
-    const r = await window.files.preview(target.node, f.path).catch(e => ({ error: "failed", message: e.message }));
-    if (!b.current()) return;
-    const v = r.value;
-    if (!r.error && (v.kind === "image" || v.kind === "markdown" || v.kind === "text")) return fill(b, v);
-    b.d.close();
-    if (r.error) return toast(r.error === "notFound" ? t("items.file.gone", { name: f.name }) : r.message || t("items.state.failed"), true);
-    if (v.kind === "pdf") return toast(t("files.preview.pdf", { name: f.name }));
-    if (v.kind === "binary") return toast(t("files.preview.binary", { name: f.name }), true);
-    toast(t("files.preview.tooBig", { name: f.name, size: sizeText(v.max) }), true);
+    return previewPicture({ name, computer: computerOf(me), waiting: t("items.loading"), gone: t("items.image.gone") }, () => picture(me, img));
   }
 
   box.addEventListener("click", e => {
@@ -214,9 +190,9 @@
     const it = row && items[shownTab][Number(row.dataset.i)];
     if (!it || !act) return;
     if (act === "copy") return window.manager.copyText(it.url || it.path).then(() => toast(t("items.copied")), err => toast(err.message, true));
-    // Opened as a terminal's link is, where this AgentDeck opens those; else the address is put on the clipboard.
-    if (act === "link") return typeof openTermLink === "function" ? openTermLink(it.url) : window.manager.copyText(it.url).then(() => toast(t("items.copied")), err => toast(err.message, true));
-    if (act === "file") return openFile(it);
+    // Opened as a terminal's link is (workspace-ui.js): where Settings say.
+    if (act === "link") return openTermLink(it.url);
+    if (act === "file") return openPath(target, it.path, it.name);
   });
   setPart(part);
   sync(false);

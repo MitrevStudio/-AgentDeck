@@ -645,30 +645,24 @@ async function copyPreviewImage(d) {
 // The file is read whole before it shows, which takes a while for a picture over a relay: the dialog opens at once and
 // says it waits. s: a snap of one file.
 const previewEntry = s => previewFile({ node: s.node, computer: s.computer, path: s.items[0].path, name: s.items[0].name });
-// One file of a computer ("" this one), by its whole path there: also a picture a terminal's text names
-// (workspace-ui.js openTermImage), with the dialog of "Files" closed. showPath: the whole path is said under the name -
-// no pane behind the dialog shows the folder then, and the text named a file that could be in one of several.
-async function previewFile(e) {
-  const s = { node: e.node, computer: e.computer, pane: { name: e.computer } };
+// The dialog, opened to wait for one thing to look at: its title, the whole path under it - or none, and then the line
+// of the preview before goes -, what it says while it waits, no picture's tools yet. -> { d, body, current() }:
+// current() is false once the dialog was closed or asked for another thing, and what comes for this one is dropped.
+function openPreviewBox(title, path, waiting) {
   const d = previewBox(), body = d.querySelector(".fpv-body"), where = d.querySelector(".fpv-path"), ask = ++filesPreviewAsk;
-  d.querySelector("h2").textContent = `${e.name} · ${s.computer}`;
-  where.textContent = where.title = e.showPath ? e.path : "";
-  where.hidden = !e.showPath;
+  d.querySelector("h2").textContent = title;
+  where.textContent = where.title = path;
+  where.hidden = !path;
   d.classList.add("loading");
   body.className = "fpv-body wait";
   showPreviewTools(d, false);
-  body.innerHTML = `<div class="fpv-wait" role="status"><span class="spinner"></span><span>${esc(t("files.preview.loading", { name: e.name, computer: s.computer }))}</span></div>`;
+  body.innerHTML = `<div class="fpv-wait" role="status"><span class="spinner"></span><span>${esc(waiting)}</span></div>`;
   if (!d.open) d.showModal();
-  const r = await window.files.preview(s.node, e.path);
-  if (ask !== filesPreviewAsk || !d.open) return;
-  const v = r.value;
-  if (r.error || v.kind === "pdf" || v.kind === "binary" || v.kind === "tooBig") {
-    d.close();
-    if (r.error) return filesFailed(s.pane, r);
-    if (v.kind === "pdf") return toast(t("files.preview.pdf", { name: e.name }));
-    if (v.kind === "binary") return toast(t("files.preview.binary", { name: e.name }), true);
-    return toast(t("files.preview.tooBig", { name: e.name, size: sizeText(v.max) }), true);
-  }
+  return { d, body, current: () => ask === filesPreviewAsk && d.open };
+}
+// What it waited for, in the dialog openPreviewBox opened: v is { kind: "image", data } (a data: address) or { kind:
+// "markdown" | "text", text }. A picture gets its tools (zoom, copy) once it is loaded.
+function fillPreviewBox({ d, body }, v) {
   d.classList.remove("loading");
   body.className = `fpv-body ${v.kind}`;
   if (v.kind === "image") {
@@ -680,6 +674,35 @@ async function previewFile(e) {
   else if (v.kind === "markdown") body.innerHTML = `<div class="fpv-md">${markdownHtml(v.text)}</div>`;
   else { body.innerHTML = "<pre></pre>"; body.querySelector("pre").textContent = v.text; }
   body.scrollTop = 0;
+}
+// A picture that is at hand as data and is no file (one kept in a session's transcript, session-items-ui.js): the same
+// dialog as a file's, with no path under its name. read() gives its data: address, or "" when it is gone - said by
+// `gone`.
+async function previewPicture({ name, computer, waiting, gone }, read) {
+  const p = openPreviewBox(`${name} · ${computer}`, "", waiting);
+  const data = await read();
+  if (!p.current()) return;
+  if (!data) { p.d.close(); return toast(gone, true); }
+  fillPreviewBox(p, { kind: "image", data });
+}
+// One file of a computer ("" this one), by its whole path there: also a picture a terminal's text names
+// (workspace-ui.js openTermImage) or a session left behind (session-items-ui.js), with the dialog of "Files" closed.
+// showPath: the whole path is said under the name - no pane behind the dialog shows the folder then, and the text
+// named a file that could be in one of several.
+async function previewFile(e) {
+  const s = { node: e.node, computer: e.computer, pane: { name: e.computer } };
+  const p = openPreviewBox(`${e.name} · ${s.computer}`, e.showPath ? e.path : "", t("files.preview.loading", { name: e.name, computer: s.computer }));
+  const r = await window.files.preview(s.node, e.path);
+  if (!p.current()) return;
+  const v = r.value;
+  if (r.error || v.kind === "pdf" || v.kind === "binary" || v.kind === "tooBig") {
+    p.d.close();
+    if (r.error) return filesFailed(s.pane, r);
+    if (v.kind === "pdf") return toast(t("files.preview.pdf", { name: e.name }));
+    if (v.kind === "binary") return toast(t("files.preview.binary", { name: e.name }), true);
+    return toast(t("files.preview.tooBig", { name: e.name, size: sizeText(v.max) }), true);
+  }
+  fillPreviewBox(p, v);
 }
 // .md as headings, lists, quotes, code and paragraphs. The file is anybody's text: every piece of it is escaped, and
 // the only elements are the ones made here - no link, no image, no attribute of its own.

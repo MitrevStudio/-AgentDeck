@@ -132,6 +132,42 @@ const img = (n, type = 'image/png') => ({ type: 'image', source: { type: 'base64
     'an address longer than one may be, and what stands past the limit of a text, are not listed');
   assert.deepEqual(cr.links.map(l => l.url), ['https://example.test/codex']);
 
+  // Pictures a prompt names by their paths, found as in a terminal's text: a whole path, or one on the folder the
+  // prompt was written in; never a part of an address or of another file's name, never a path of the network.
+  const pfile = path.join(dir, 'paths.jsonl');
+  const prompt = (n, content, cwd) => ({ type: 'user', timestamp: at(n), origin: { kind: 'human' }, ...(cwd ? { cwd } : {}), message: { role: 'user', content } });
+  write(pfile, [
+    prompt(1, 'see https://example.test/img/shot.png and http://example.test/a/b.jpg?x=1 and www.example.test/c.png'),
+    prompt(2, 'the logo is src/assets/logo.png, ./shots/a.png or plain.png'),
+    prompt(3, 'in ~/Pictures/b.webp and /a/b.png.txt and /var/tmp/c.pngx'),
+    prompt(4, 'open "D:\\My Shots\\first one.png" and \'/home/dev/my shots/second one.jpg\' please'),
+    prompt(5, 'on the share //server/share/a.png or \\\\server\\share\\b.png or file:////server/share/c.png'),
+    prompt(6, [{ type: 'text', text: 'compare src/assets/logo.png with ..\\shared\\b.gif, "notes on a.png", D:\\Other\\whole.PNG and https://example.test/x/remote.png' }], 'D:\\Work\\app'),
+    prompt(7, 'again src/assets/logo.png, and \\\\server\\share\\d.png', 'D:\\Work\\app'),
+    prompt(8, 'a relative one.png from a folder of the network', '\\\\server\\share\\project'),
+    prompt(9, `${'/'.repeat(19000)}.png ${'/a.png'.repeat(100)}`),
+  ]);
+  started = Date.now();
+  r = await items({ agent: 'Claude', id: 'c4', file: pfile });
+  assert.ok(Date.now() - started < 2000, `paths took ${Date.now() - started} ms`);
+  assert.deepEqual(r.images.filter(i => i.at <= Date.parse(at(8))).map(i => i.path), [
+    'D:\\Work\\app\\src\\assets\\logo.png', 'D:\\Work\\app\\..\\shared\\b.gif', 'D:\\Work\\app\\a.png', 'D:\\Other\\whole.PNG',
+    'D:\\My Shots\\first one.png', '/home/dev/my shots/second one.jpg', '~/Pictures/b.webp',
+  ], 'whole paths and ones on a known folder, each once; no address, no other kind of file, no network path, no path without a folder');
+  assert.ok(r.images.every(i => i.key === '' && i.from === 'user' && i.name === i.path.split(/[\\/]/).pop()));
+  assert.ok(r.images.every(i => !/^[\\/]{2}/.test(i.path) && !i.path.includes('example.test')));
+  // Codex says the folder at the session's start and with every turn.
+  const yfile = path.join(dir, 'paths-rollout.jsonl');
+  write(yfile, [
+    { timestamp: at(1), type: 'event_msg', payload: { type: 'user_message', message: 'before any folder: shots/early.png and /srv/whole.png' } },
+    { timestamp: at(2), type: 'session_meta', payload: { id: 'x3', cwd: '/home/dev/app' } },
+    { timestamp: at(3), type: 'event_msg', payload: { type: 'user_message', message: 'look at shots/first.png and https://example.test/shot.png' } },
+    { timestamp: at(4), type: 'turn_context', payload: { cwd: '/home/dev/other' } },
+    { timestamp: at(5), type: 'event_msg', payload: { type: 'user_message', message: 'and shots/first.png here' } },
+  ]);
+  r = await items({ agent: 'Codex', id: 'x3', file: yfile });
+  assert.deepEqual(r.images.map(i => i.path), ['/home/dev/other/shots/first.png', '/home/dev/app/shots/first.png', '/srv/whole.png']);
+
   // A picture's key is the caller's word: no line is read past the transcript's end, and no memory is taken for one.
   const asked = [], allocUnsafe = Buffer.allocUnsafe;
   Buffer.allocUnsafe = n => { asked.push(n); return allocUnsafe(n); };

@@ -1,10 +1,10 @@
-// A picture's path in a terminal's text (src/term-links.js): which words are such paths, which folders the lines
+// A picture's path in a terminal's text (src/shared/term-links.js): which words are such paths, which folders the lines
 // around one name, and which whole paths of the terminal's computer are then asked about - few, the likeliest first.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { findImagePaths, findFolders, imageCandidates, isImagePath } = require('../src/term-links');
+const { findImagePaths, findFolders, imageCandidates, isImagePath } = require('../src/shared/term-links');
 
 const paths = text => findImagePaths(text).map(x => x.path);
 const cut = text => findImagePaths(text).map(x => text.slice(x.start, x.end));
