@@ -265,7 +265,7 @@
   let lostFocus = null;
   function render() {
     if (selected !== 'git') return;
-    const sources = [{ id: 'local', name: t('git.panel.local'), status: 'online', git }, ...nodes], rows = [], notes = [], open = openFolders();
+    const sources = getVisibleSources(), rows = [], notes = [], open = openFolders();
     const tips = new Map();
     let filteredOut = false; // the project filter hides a repository
     repositories.clear();
@@ -386,7 +386,13 @@
     ];
   }
   // The computers listed here, each with the repositories it reports.
-  const getSources = () => [{ id: 'local', name: '', git }, ...nodes];
+  const getSources = () => [{ id: 'local', name: t('git.panel.local'), status: 'online', git }, ...nodes];
+  // The same device selection as Projects, Agents and Terminals, even with the device picker closed. Keep the full
+  // sources for saving filters: a hidden computer must not lose its saved project or repository choices.
+  function getVisibleSources() {
+    const devices = listDevices(data.projects || [], nodes), chosen = new Set(deviceViewState(deviceView, devices).filter);
+    return getSources().filter(source => !chosen.size || chosen.has(source.id));
+  }
   // A change of a filter saves both, without what they kept for a project that was removed or a repository that is
   // gone - so the lists do not grow for ever. A computer that reports no repository now (offline, not read yet) keeps
   // what was hidden on it.
@@ -432,9 +438,9 @@
   // computer when it is another one.
   function projectFilterItems() {
     const labels = new Map();
-    for (const source of getSources()) {
+    for (const source of getVisibleSources()) {
       for (const repo of reposOf(source)) {
-        for (const p of getRepoProjects(source.id, repo)) if (p.real) labels.set(p.key, source.name ? `${p.name} · ${source.name}` : p.name);
+        for (const p of getRepoProjects(source.id, repo)) if (p.real) labels.set(p.key, source.id !== 'local' && source.name ? `${p.name} · ${source.name}` : p.name);
       }
     }
     return [...labels].sort((a, b) => a[1].localeCompare(b[1]))

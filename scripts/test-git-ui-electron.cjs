@@ -18,6 +18,7 @@ if (!process.versions.electron) {
   process.exit(result.status ?? 1);
 }
 const { app, BrowserWindow } = require('electron');
+const { LOCAL_DEVICE: LOCAL } = require('../src/device-view');
 const root = path.resolve(__dirname, '..'), src = path.join(root, 'src');
 const temp = process.env.AGENTDECK_UI_TEST_TMP || fs.mkdtempSync(path.join(os.tmpdir(), 'agentdeck-ui-'));
 const screenshots = path.join(root, '.tmp', 'git-ui-review');
@@ -31,8 +32,10 @@ app.whenReady().then(async () => {
   const menu = 'let groupMenu = null, menuLayers = [];\n' + renderer.slice(renderer.indexOf('function openMenu('), renderer.indexOf('// ---------- projects: drag'));
   let html = fs.readFileSync(path.join(src, 'index.html'), 'utf8').replace(/<script[\s\S]*?<\/script>/g, '')
     .replace('<head>', `<head><base href="${pathToFileURL(src + path.sep).href}">`);
-  html = html.replace('</body>', script('i18n.js') + script('shared/live-status.js') + script('common.js') + script('git-ui.js') + fixture('data.js', `
+  html = html.replace('</body>', script('i18n.js') + script('shared/live-status.js') + script('common.js') + script('device-view.js') + script('git-ui.js') + fixture('data.js', `
     let data={projects:[{n:'demo',path:'C:/work/agentdeck'}]}, ws={spaces:{demo:{tabs:['demo']}},tabs:{demo:{}},terminals:[]}, nodes=[];
+    // The computers chosen with the chips of Projects (renderer.js keeps it; none chosen: all are shown).
+    let deviceView={mode:'none',filter:[],collapsed:[]};
     git={repos:{demo:{root:'C:/work/agentdeck',branch:'feature/git',at:Date.now(),staged:1,unstaged:2,untracked:1,conflicts:0,ahead:0,behind:0,fileCount:4,files:[{path:'package.json',status:'M.'},{path:'README.md',status:'.M'},{path:'src/git-panel.js',status:'.M'},{path:'scripts/new-test.js',status:'??'}]}}};
     let fixtureDetails={status:git.repos.demo,branches:['main','feature/git'],remotes:['origin','backup'],operation:'',worktrees:[]};
     let fixturePatch='diff --git a/package.json b/package.json\\n@@ -1 +1 @@\\n-old\\n+new';
@@ -292,8 +295,34 @@ app.whenReady().then(async () => {
     b.remove();
     return [scrolls, inside, pinned, clear, last];
   })()`), [true, true, true, true, true], 'a long list scrolls; inside the window, field pinned, focused item clear of it, ArrowUp from it to the last');
+  // The computers chosen for Projects are the ones the Git tab shows: another computer's repository comes and goes
+  // with its chip, in the rows and in the count, and with no chip chosen every computer is shown again.
+  await evaluate("prefsListeners.forEach(cb=>cb({gitScope:'all'}))"); await settle();
+  const repoCount = () => evaluate("Number($('gitRepoCount').textContent)");
+  const hasWork = () => evaluate("$('gitRepositories').innerHTML.includes('WORK-01')");
+  const choose = async filter => { await evaluate(`deviceView.filter=${JSON.stringify(filter)}; window.gitPanel.render()`); await settle(); };
+  await choose([]);
+  const onlyHere = await repoCount();
+  assert.ok(onlyHere > 0 && !(await hasWork()), 'before another computer is known, only this one is listed');
+  await evaluate(`nodes=[{id:'work-01',name:'WORK-01',status:'online',git:{repos:{api:{root:'/srv/api',branch:'main',at:Date.now(),staged:0,unstaged:1,untracked:0,conflicts:0,ahead:0,behind:0,fileCount:1,files:[{path:'server.js',status:'.M'}]}}}}];
+    data.projects.push({n:'api',path:'/srv/api',node:'work-01'}); window.gitPanel.render()`); await settle();
+  assert.equal(await repoCount(), onlyHere + 1, 'with no computer chosen, the other one is listed too');
+  assert.equal(await hasWork(), true);
+  await capture('devices-all');
+  await choose([LOCAL]);
+  assert.equal(await repoCount(), onlyHere, 'this computer chosen: the other one is not counted');
+  assert.equal(await hasWork(), false, 'nor drawn');
+  await capture('devices-this-computer');
+  await choose(['work-01']);
+  assert.equal(await repoCount(), 1, 'the other computer chosen: only its repository');
+  assert.equal(await hasWork(), true);
+  await capture('devices-other-computer');
+  await choose([LOCAL, 'work-01']);
+  assert.equal(await repoCount(), onlyHere + 1, 'both chosen is all of them');
+  await choose([]);
+  assert.equal(await repoCount(), onlyHere + 1, 'and so is none');
   assert.deepEqual(errors, []);
-  console.log('Electron Git UI: publish routing, remote selection, empty/filter states, operation visibility, stale review, drafts, busy state, narrow layout, project groups, filters and the keyboard focus passed');
+  console.log('Electron Git UI: the computers chosen for Projects, publish routing, remote selection, empty/filter states, operation visibility, stale review, drafts, busy state, narrow layout, project groups, filters and the keyboard focus passed');
   console.log('Screenshots: ' + screenshots);
   win.destroy(); app.exit(0);
 }).catch(error => { console.error(error); app.exit(1); });

@@ -13,6 +13,7 @@ let refreshed = false;
 let menuItems = [], executed = [], opened = [], prefsChanged = null;
 const source = fs.readFileSync(path.join(__dirname, '../src/git-panel.js'), 'utf8');
 const ctx = {
+  ...require('../src/device-view'), deviceView: { mode: 'none', filter: [], collapsed: [] },
   $: element, document: { querySelectorAll: () => buttons },
   localStorage: { getItem: key => (key === 'agentdeck.sidebarTab' ? 'git' : null), setItem() {} },
   normPath: p => p.replaceAll('\\', '/').toLowerCase().replace(/\/$/, ''),
@@ -38,6 +39,44 @@ assert.match(element('gitRepositories').innerHTML, /git-check-tree/, 'the change
 assert.match(element('gitRepositories').innerHTML, /type="checkbox" class="git-check"/);
 assert.match(element('gitRepositories').innerHTML, /class="git-repository[^>]*\sopen>/, 'without grouping the repositories start open');
 const repoKey = JSON.stringify(['local', 'C:/app/backend']);
+// Selecting computers applies to Git too, in both scopes and with the picker closed. The same repository paths on
+// another computer must not leak into rows, counts, the footer, shown requests or the project filter menu.
+{
+  const remote = ctx.nodes[0];
+  remote.git = { ...state, missing: true };
+  for (const scope of ['open', 'all']) {
+    prefsChanged({ gitScope: scope });
+    for (const chosen of ['local', 'remote']) {
+      ctx.deviceView = { mode: 'none', filter: [chosen], collapsed: [] };
+      ctx.window.gitPanel.render();
+      assert.equal(element('gitRepoCount').textContent, 2, `${scope}: only the chosen computer's repositories count`);
+      const repos = ctx.window.gitPanel.getRepos();
+      assert.ok(repos.every(r => (r.node || 'local') === chosen));
+      assert.equal(ctx.window.gitPanel.getActive().node || 'local', chosen, 'the footer moves to a visible repository');
+      if (chosen === 'local') assert.doesNotMatch(element('gitRepositories').innerHTML, /REMOTE|git\.panel\.missing/);
+      else assert.match(element('gitRepositories').innerHTML, /REMOTE/);
+      element('gitPanelMenu').onclick();
+      const projects = menuItems.find(x => x.label === 'filterProjects');
+      if (scope === 'all') assert.deepEqual(Array.from(projects.items, x => x.label), [chosen === 'local' ? 'C:/app' : 'C:/app · REMOTE']);
+      else assert.equal(projects, undefined);
+      ctx.gitOnScreen = () => ['local', 'remote'].map(id => ({ dataset: { repo: JSON.stringify([id, 'C:/app/backend']) } }));
+      const shown = ctx.window.gitPanel.getShown(true);
+      assert.equal(shown.length, chosen === 'local' ? 1 : 0, 'excluded and offline computers are never requested');
+      delete ctx.gitOnScreen;
+    }
+    for (const filter of [[], ['local', 'remote'], ['unknown']]) {
+      ctx.deviceView.filter = filter;
+      ctx.window.gitPanel.render();
+      assert.equal(element('gitRepoCount').textContent, 4, 'all, both or only unknown computers keeps the existing all-device behavior');
+    }
+    ctx.deviceView.filter = ['unknown', 'local'];
+    ctx.window.gitPanel.render();
+    assert.equal(element('gitRepoCount').textContent, 2, 'unknown choices do not override a known selected computer');
+  }
+  remote.git = state;
+  ctx.deviceView.filter = [];
+  prefsChanged({ gitScope: 'open' });
+}
 // A repository that is listed but was not asked about yet (nobody works in it, no page showed it): it has a row,
 // without a branch, a count or a claim that it is clean, and its actions wait. The panel names the rows on screen for
 // main to look at - only those without a status after a mere redraw, all of them for a fresh look - and none of a
