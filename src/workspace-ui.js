@@ -205,18 +205,28 @@ function watchImagePaths(term, id) {
     }
   });
 }
+// An answer may take long (a computer far away, a drive that is gone), and the user goes on meanwhile. The picture
+// opens only over what it was asked from: the terminal still on the screen, with no dialog of the page and no "Files"
+// over it - none was open at the click, which they would have taken.
+const isTermImageAway = id => {
+  const host = termViews.get(id)?.host;
+  return !host?.isConnected || !host.offsetWidth || filesShown() || Boolean(document.querySelector("dialog[open]"));
+};
 async function openTermImage(id, file, near) {
   const x = getTerminal(id);
   if (!x || !isImagePath(file)) return;
   const node = x.node || "", computer = node ? nodeNameOf(node) : t("term.thisComputer"), ask = ++termImageAsk;
-  const paths = imageCandidates(file, x.cwd || "", near);
-  const answers = await Promise.all(paths.map(p => window.files.call(node, "stat", { path: p })));
-  if (ask !== termImageAsk || !termViews.has(id)) return;
-  const at = answers.findIndex(r => r.value && !r.value.dir);
-  // The path that was asked about, never one the answer names: only a picture is read, whatever that computer says.
-  if (at >= 0) return previewFile({ node, computer, path: paths[at], name: file.split(/[\\/]/).pop() });
-  const failed = answers.find(r => r.error && !IMAGE_ABSENT.has(r.error));
-  if (failed) return filesFailed({ name: computer }, failed);
+  // One after another, the likeliest first, and none after the one that is a file: a question about a drive that is
+  // gone is answered late, and the picture does not wait for it.
+  for (const path of imageCandidates(file, x.cwd || "", near)) {
+    const r = await window.files.call(node, "stat", { path });
+    if (ask !== termImageAsk || isTermImageAway(id)) return;
+    // The path that was asked about, never one the answer names: only a picture is read, whatever that computer says.
+    // The dialog says which path it is: the terminal's text named the file alone.
+    if (r.value && !r.value.dir) return previewFile({ node, computer, path, name: file.split(/[\\/]/).pop(), showPath: true });
+    // No answer about the path at all (offline, a computer without "Files"): the same would come for every other one.
+    if (r.error && !IMAGE_ABSENT.has(r.error)) return filesFailed({ name: computer }, r);
+  }
   toast(t("term.imageMissing", { name: file, computer }), true);
 }
 function createTermView(id) {

@@ -1,6 +1,9 @@
 // A picture's path in a terminal's text (src/term-links.js): which words are such paths, which folders the lines
 // around one name, and which whole paths of the terminal's computer are then asked about - few, the likeliest first.
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const { findImagePaths, findFolders, imageCandidates, isImagePath } = require('../src/term-links');
 
 const paths = text => findImagePaths(text).map(x => x.path);
@@ -82,4 +85,42 @@ assert.equal(imageCandidates('a.png', 'D:\\w', Array.from({ length: 30 }, (_, i)
 assert.deepEqual(imageCandidates('a.png', '', []), []);
 assert.deepEqual(imageCandidates('a.png', 'D:\\w', ['D:\\w\\', 'D:\\w']), ['D:\\w\\a.png'], 'the same path is asked about once');
 
-console.log('Terminal picture paths: finding them, the folders around and the paths asked about passed');
+// The click itself (workspace-ui.js openTermImage, as shipped, with the page around it stood in for): the paths are
+// asked about one after another and no further than the first that is a file, the dialog is told that path, and an
+// answer that comes when the user is at other work opens nothing.
+const page = fs.readFileSync(path.join(__dirname, '../src/workspace-ui.js'), 'utf8');
+const part = (from, to) => { const a = page.indexOf(from), b = page.indexOf(to, a); assert.ok(a >= 0 && b > a, `workspace-ui.js has "${from}"`); return page.slice(a, b); };
+async function click({ answers, during = () => {} }) {
+  const seen = { asked: [], shown: [], failed: [], said: [] };
+  const state = { files: false, dialog: false, width: 800 };
+  const ctx = vm.createContext({
+    isImagePath, imageCandidates, state,
+    termViews: new Map([['t1', { host: { isConnected: true, get offsetWidth() { return state.width; } } }]]),
+    getTerminal: id => (id === 't1' ? { node: 'n1', cwd: 'D:\\Work\\shop-ui' } : null),
+    nodeNameOf: () => 'BOX', t: (key, vars) => `${key} ${vars?.name || ''}`.trim(),
+    filesShown: () => state.files, document: { querySelector: () => (state.dialog ? {} : null) },
+    window: { files: { call: async (node, method, { path: p }) => { seen.asked.push(p); await during(seen.asked.length, state, ctx); return answers[p] || { error: 'fileMissing' }; } } },
+    previewFile: e => seen.shown.push(e), filesFailed: (pane, r) => seen.failed.push(r.error), toast: text => seen.said.push(text)
+  });
+  vm.runInContext(part('const IMAGE_ABSENT', '// The line the buffer') + part('const isTermImageAway', 'function createTermView'), ctx);
+  await vm.runInContext(`openTermImage('t1', 'login-attempts.jpg', ${JSON.stringify(near)})`, ctx);
+  return seen;
+}
+(async () => {
+  const [first, second, third, fourth] = imageCandidates('login-attempts.jpg', 'D:\\Work\\shop-ui', near);
+  const file = { value: { dir: false } };
+  let seen = await click({ answers: { [second]: file, [fourth]: file } });
+  assert.deepEqual(seen.asked, [first, second], 'asked in order, and no further than the first that is a file');
+  assert.deepEqual(seen.shown.map(e => [e.path, e.name, e.computer, e.showPath]), [[second, 'login-attempts.jpg', 'BOX', true]], 'the dialog is told the path that was found');
+  seen = await click({ answers: { [first]: { value: { dir: true } } } });
+  assert.deepEqual([seen.asked.length, seen.shown, seen.failed, seen.said], [4, [], [], ['term.imageMissing login-attempts.jpg']], 'a folder of that name is no picture: all are asked, and it is said missing');
+  seen = await click({ answers: { [second]: { error: 'offline' }, [third]: file } });
+  assert.deepEqual([seen.asked, seen.shown, seen.failed, seen.said], [[first, second], [], ['offline'], []], 'a computer that does not answer is said so once, and not asked again');
+  // The user went on while the answer was on its way: to another tab, into "Files", into a dialog, to another picture.
+  for (const [what, away] of [['the terminal is not shown', s => { s.width = 0; }], ['"Files" is open', s => { s.files = true; }], ['a dialog is open', s => { s.dialog = true; }],
+    ['its pane is gone', (s, ctx) => { ctx.termViews.clear(); }], ['another picture was clicked', (s, ctx) => { vm.runInContext('termImageAsk++', ctx); }]]) {
+    seen = await click({ answers: { [second]: file }, during: (n, s, ctx) => { if (n === 2) away(s, ctx); } });
+    assert.deepEqual([seen.asked.length, seen.shown, seen.failed, seen.said], [2, [], [], []], `${what}: the answer opens nothing and says nothing`);
+  }
+  console.log('Terminal picture paths: finding them, the folders around and the paths asked about passed');
+})().catch(e => { console.error(e); process.exit(1); });

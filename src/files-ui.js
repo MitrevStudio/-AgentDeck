@@ -539,7 +539,7 @@ const previewBox = () => $("filesPreview") || (() => {
   const d = document.createElement("dialog");
   d.id = "filesPreview";
   d.className = "dialog files-preview";
-  d.innerHTML = `<header><h2></h2><span class="fpv-tools" hidden>
+  d.innerHTML = `<header><div class="fpv-title"><h2></h2><div class="fpv-path" hidden></div></div><span class="fpv-tools" hidden>
       <button class="fpv-zoom" data-zoom title="${esc(t("files.preview.zoom"))}" aria-label="${esc(t("files.preview.zoom"))}"></button>
       <button class="icon-btn" data-copy title="${esc(t("files.preview.copy"))}" aria-label="${esc(t("files.preview.copy"))}">${icon("copy")}</button>
     </span><button class="icon-btn" data-close title="${esc(t("common.close"))}" aria-label="${esc(t("common.close"))}">${icon("x")}</button></header><div class="fpv-body"></div>`;
@@ -646,11 +646,14 @@ async function copyPreviewImage(d) {
 // says it waits. s: a snap of one file.
 const previewEntry = s => previewFile({ node: s.node, computer: s.computer, path: s.items[0].path, name: s.items[0].name });
 // One file of a computer ("" this one), by its whole path there: also a picture a terminal's text names
-// (workspace-ui.js openTermImage), with the dialog of "Files" closed.
+// (workspace-ui.js openTermImage), with the dialog of "Files" closed. showPath: the whole path is said under the name -
+// no pane behind the dialog shows the folder then, and the text named a file that could be in one of several.
 async function previewFile(e) {
   const s = { node: e.node, computer: e.computer, pane: { name: e.computer } };
-  const d = previewBox(), body = d.querySelector(".fpv-body"), ask = ++filesPreviewAsk;
+  const d = previewBox(), body = d.querySelector(".fpv-body"), where = d.querySelector(".fpv-path"), ask = ++filesPreviewAsk;
   d.querySelector("h2").textContent = `${e.name} · ${s.computer}`;
+  where.textContent = where.title = e.showPath ? e.path : "";
+  where.hidden = !e.showPath;
   d.classList.add("loading");
   body.className = "fpv-body wait";
   showPreviewTools(d, false);

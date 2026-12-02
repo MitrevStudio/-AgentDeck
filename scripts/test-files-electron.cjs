@@ -466,8 +466,9 @@ async function main() {
     for (const type of ["mouseDown", "mouseUp"]) { await app.send("mouse", { events: [{ type, x: at.x, y: at.y, button: "left", clickCount: 1 }] }); await sleep(60); }
   };
   await clickText(tH, "- h-proof.png", "h-proof");
-  const picture = await until(() => app.ev(`(() => { const d = document.querySelector("#filesPreview"), img = d?.querySelector(".fpv-body.image img"); return d?.open && img?.naturalWidth ? { title: d.querySelector("h2").textContent, w: img.naturalWidth, h: img.naturalHeight } : null; })()`), "the picture named in H's terminal opens", 20000, 100);
-  assert.deepEqual(picture, { title: "h-proof.png · H-FILES", w: 7, h: 3 }, "it is H's picture, found in the worktree and the folder the terminal named");
+  const picture = await until(() => app.ev(`(() => { const d = document.querySelector("#filesPreview"), img = d?.querySelector(".fpv-body.image img"); return d?.open && img?.naturalWidth ? { title: d.querySelector("h2").textContent, path: d.querySelector(".fpv-path").hidden ? "" : d.querySelector(".fpv-path").textContent, pathSeen: d.querySelector(".fpv-path").getBoundingClientRect().height > 0, w: img.naturalWidth, h: img.naturalHeight } : null; })()`), "the picture named in H's terminal opens", 20000, 100);
+  assert.deepEqual({ ...picture, path: normPath(picture.path) }, { title: "h-proof.png · H-FILES", path: normPath(path.join(hWorktree, "shots", "qa", "h-proof.png")), pathSeen: true, w: 7, h: 3 },
+    "it is H's picture, found in the worktree and the folder the terminal named, and the dialog says where it was found");
   const shotPicture = await u.shot("00-terminal-picture");
   // The picture in the dialog: zoomed with the keys and a double click, fitted again, and copied as a picture.
   const shown = () => app.ev(`(() => { const d = document.querySelector("#filesPreview"), img = d.querySelector(".fpv-body.image img"); return { zoom: d.querySelector("[data-zoom]").textContent, w: Math.round(img.getBoundingClientRect().width), tools: !d.querySelector(".fpv-tools").hidden }; })()`);

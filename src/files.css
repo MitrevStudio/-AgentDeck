@@ -113,7 +113,10 @@
 .files-preview { width: min(900px, calc(100vw - 48px)); height: min(760px, calc(100vh - 48px)); }
 .files-preview[open] { display: flex; flex-direction: column; }
 .files-preview header { display: flex; align-items: center; gap: 8px; padding: 12px 12px 10px 18px; border-bottom: 1px solid var(--line); }
-.files-preview h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 650; }
+.fpv-title { flex: 1; min-width: 0; }
+/* The whole path of a picture opened from a terminal's text; cut at its end when long, whole in its tooltip. */
+.fpv-path { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font-size: 11.5px; user-select: text; }
+.files-preview h2 { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 650; }
 .fpv-body { flex: 1; min-height: 0; overflow: auto; padding: 14px 18px; }
 /* While the file is being read. */
 .fpv-wait { display: flex; align-items: center; justify-content: center; gap: 10px; height: 100%; color: var(--muted); font-size: 13px; }
