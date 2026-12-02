@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { items, image } = require('../src/host/session-items');
+const { items, image, shapeItems, shapeImage } = require('../src/host/session-items');
 
 // What a session left behind, read from transcripts shaped as Claude Code 2.1.334 and Codex write them.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentdeck-items-'));
@@ -107,5 +107,79 @@ const img = (n, type = 'image/png') => ({ type: 'image', source: { type: 'base64
 
   assert.equal(await items({ agent: 'OpenCode', id: 'o1', file: '' }), null, 'no transcript to read');
   assert.equal(await items({ agent: 'Claude', id: 'c2', file: path.join(dir, 'none.jsonl') }), null);
+
+  // A transcript's text is anyone's: long runs after an address, or of what looks like a marker, are read at once.
+  const lfile = path.join(dir, 'long.jsonl'), long = { agent: 'Claude', id: 'c3', file: lfile };
+  const tooLong = `https://example.test/${'x'.repeat(2100)}`;
+  write(lfile, [
+    { type: 'user', timestamp: at(1), origin: { kind: 'human' }, message: { role: 'user', content: `http://example.test/${'!'.repeat(200000)}a and https://example.test/kept?a=1).` } },
+    { type: 'user', timestamp: at(2), origin: { kind: 'human' }, message: { role: 'user', content: `${tooLong} https://example.test/short!!! ${'https://example.test/a?) '.repeat(3)}` } },
+    { type: 'user', timestamp: at(3), origin: { kind: 'human' }, message: { role: 'user', content: `https://example.test/first ${' '.repeat(1024 * 1024)} https://example.test/past-the-limit` } },
+    // Blocks without the fields their type has: passed over, the rest of the transcript is still read.
+    { type: 'user', timestamp: at(4), isMeta: true, message: { role: 'user', content: [{ type: 'text' }, { type: 'text', text: 7 }, null] } },
+    { type: 'user', timestamp: at(4), origin: { kind: 'human' }, message: { role: 'user', content: [{ type: 'text' }, { type: 'image' }, { type: 'tool_result', content: [null, { type: 'image' }] }] } },
+    { type: 'assistant', timestamp: at(5), message: { role: 'assistant', content: [{ type: 'text', text: 'Done: https://example.test/after.' }] } },
+  ]);
+  const xfile = path.join(dir, 'long-rollout.jsonl');
+  write(xfile, [
+    { timestamp: at(1), type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<image name=['.repeat(60000) }, { type: 'input_text', text: 'see https://example.test/codex' }] } },
+  ]);
+  let started = Date.now();
+  r = await items(long);
+  const cr = await items({ agent: 'Codex', id: 'x2', file: xfile });
+  assert.ok(Date.now() - started < 3000, `long runs took ${Date.now() - started} ms`);
+  assert.deepEqual(r.links.map(l => l.url), ['https://example.test/after', 'https://example.test/first', 'https://example.test/short', 'https://example.test/a', 'https://example.test/kept?a=1'],
+    'an address longer than one may be, and what stands past the limit of a text, are not listed');
+  assert.deepEqual(cr.links.map(l => l.url), ['https://example.test/codex']);
+
+  // A picture's key is the caller's word: no line is read past the transcript's end, and no memory is taken for one.
+  const asked = [], allocUnsafe = Buffer.allocUnsafe;
+  Buffer.allocUnsafe = n => { asked.push(n); return allocUnsafe(n); };
+  try {
+    r = await items(session);
+    const size = fs.statSync(file).size, [from, len] = r.images[0].key.split('.').map(Number);
+    assert.equal(await image(session, `0.90000000.m.0`), null, 'a length the transcript does not have');
+    assert.equal(await image(session, `${size + 10}.200.m.0`), null, 'a place past its end');
+    assert.equal(await image(session, `${from}.${size - from + 1}.m.1`), null, 'a line that runs past its end');
+    assert.equal(await image(session, `0.${97 * 1024 * 1024}.m.0`), null, 'a line longer than a listed picture\'s can be');
+    assert.ok(asked.every(n => n <= size), `memory asked for: ${asked.filter(n => n > size)}`);
+    assert.ok((await image(session, `${from}.${len}.m.1`)).data, 'the listed key still reads');
+  } finally { Buffer.allocUnsafe = allocUnsafe; }
+
+  // What the page gets, whoever answered: the shape it draws, of the host's own sizes, or a failure.
+  assert.equal(shapeItems(null), null);
+  assert.equal(shapeItems(undefined), null);
+  assert.deepEqual(shapeItems({ error: 'offline' }), { error: 'offline' });
+  assert.deepEqual(shapeItems({ error: 'update', images: [] }), { error: 'update' });
+  assert.deepEqual(shapeItems({ error: '<img src=x onerror=alert(1)>' }), { error: 'failed' });
+  for (const bad of ['text', 7, [], {}, { images: [], files: [] }, { images: { length: '<b>' }, files: [], links: [] }, { images: [], files: 'x', links: [] }]) {
+    assert.deepEqual(shapeItems(bad), { error: 'failed' }, JSON.stringify(bad));
+  }
+  const own = await items(session);
+  assert.deepEqual(shapeItems(own), own, 'this computer\'s own answer goes through as it is');
+  const shaped = shapeItems({
+    images: [
+      { key: '10.20.m.0', at: 5, from: 'user', type: 'image/png', bytes: 30, path: 'C:/Temp/a.png', name: 'a.png', extra: '<script>' },
+      { key: '<img>', at: 'yesterday', from: { toString: 1 }, type: 'image/svg+xml', bytes: -4, path: 'C:/Temp/b.png', name: ['b'] },
+      { key: '../../x', path: 7 }, null, 'text', 7,
+      { key: '', path: `C:/${'p'.repeat(3000)}.png`, name: 'n'.repeat(3000) },
+    ],
+    files: [{ path: 'D:\\Work\\a.js', name: 'a.js', op: 'write', at: 9, n: 2, extra: 1 }, { path: 'D:\\Work\\b.js', op: '<b>', at: NaN, n: 'many' }, { name: 'no path' }, { path: {} }],
+    links: [{ url: 'https://example.test/a', from: 'user', at: 3, extra: 1 }, { url: 'javascript:alert(1)' }, { url: `https://example.test/${'x'.repeat(2100)}` }, { url: 'https://' }, { url: 7 }, { url: 'http://example.test/b', from: 'anyone' }],
+    extra: 'dropped',
+  });
+  assert.deepEqual(shaped, {
+    images: [
+      { key: '10.20.m.0', at: 5, from: 'user', type: 'image/png', bytes: 30, path: 'C:/Temp/a.png', name: 'a.png' },
+      { key: '', at: 0, from: 'session', type: '', bytes: 0, path: 'C:/Temp/b.png', name: '' },
+      { key: '', at: 0, from: 'session', type: '', bytes: 0, path: `C:/${'p'.repeat(1021)}`, name: 'n'.repeat(260) },
+    ],
+    files: [{ path: 'D:\\Work\\a.js', name: 'a.js', op: 'write', at: 9, n: 2 }, { path: 'D:\\Work\\b.js', name: 'b.js', op: 'edit', at: 0, n: 1 }],
+    links: [{ url: 'https://example.test/a', from: 'user', at: 3 }, { url: 'http://example.test/b', from: 'session', at: 0 }],
+  });
+  const many = shapeItems({ images: Array.from({ length: 900 }, (_, i) => ({ key: `${i}.5.m.0` })), files: Array.from({ length: 5000 }, (_, i) => ({ path: `D:/f${i}` })), links: Array.from({ length: 3000 }, (_, i) => ({ url: `https://example.test/${i}` })) });
+  assert.deepEqual([many.images.length, many.files.length, many.links.length], [400, 2000, 1000]);
+  assert.equal(shapeImage({ type: 'image/png', data: png(1) }), `data:image/png;base64,${png(1)}`);
+  for (const bad of [null, 'x', { type: 'image/svg+xml', data: png(1) }, { type: 'image/png', data: 7 }, { type: 'image/png', data: 'AAAA" onerror="x' }, { type: ['image/png'], data: png(1) }]) assert.equal(shapeImage(bad), '', JSON.stringify(bad));
   console.log('Session items: pictures, files and links of Claude and Codex transcripts OK');
 })().catch(e => { console.error(e); process.exitCode = 1; }).finally(() => fs.rmSync(dir, { recursive: true, force: true }));

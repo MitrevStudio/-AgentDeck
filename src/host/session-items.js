@@ -19,6 +19,9 @@ const { NOISE_PROMPT } = require("./session-preview");
 
 const IMAGES_MAX = 400, FILES_MAX = 2000, LINKS_MAX = 1000;   // the newest are kept
 const IMAGE_BYTES_MAX = 24 * 1024 * 1024;                     // of one picture's base64
+const LINE_BYTES_MAX = 4 * IMAGE_BYTES_MAX;                   // of a line a picture is listed from, and read from again
+const LINK_MAX = 2000, LINK_TEXT_MAX = 1024 * 1024;           // of one address; of a text that is looked through for them
+const PATH_MAX = 1024, NAME_MAX = 260;
 const CACHE_MAX = 40;
 // Only pictures a page may draw from a data: address without running anything (no SVG).
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
@@ -38,6 +41,8 @@ function newState() {
 // ---------- what a line adds ----------
 function addImage(st, at, from, type, data, key, name) {
   if (!IMAGE_TYPES.has(type) || typeof data !== "string" || !data || data.length > IMAGE_BYTES_MAX) return null;
+  // A picture is listed only when image() will read its line again: the key's second part is the line's length.
+  if (Number(key.split(".")[1]) > LINE_BYTES_MAX) return null;
   const hash = crypto.createHash("sha1").update(data).digest("base64");
   if (st.seen.has(hash)) return null;
   st.seen.add(hash);
@@ -71,11 +76,18 @@ function addFile(st, file, op, at) {
   else st.files.set(file, { path: file, name: baseName(file), op, at, n: 1 });
   if (st.files.size > FILES_MAX) st.files.delete(st.files.keys().next().value);
 }
+// The text is a transcript's - anyone's: only its first LINK_TEXT_MAX characters are looked through, a run longer
+// than an address may be is passed over before anything is done with it, and the punctuation after an address is
+// taken off from its end, one character at a time.
+const AFTER_LINK = new Set(".,;:!?)*_~'\"");
 function addLinks(st, text, from, at) {
   if (typeof text !== "string" || !text.includes("://")) return;
-  for (const m of text.match(URL_RE) || []) {
-    const url = m.replace(/[.,;:!?)*_~'"]+$/, "");
-    if (url.length < 12 || url.length > 2000) continue;
+  for (const [m] of (text.length > LINK_TEXT_MAX ? text.slice(0, LINK_TEXT_MAX) : text).matchAll(URL_RE)) {
+    if (m.length > LINK_MAX) continue;
+    let end = m.length;
+    while (end > 0 && AFTER_LINK.has(m[end - 1])) end--;
+    const url = m.slice(0, end);
+    if (url.length < 12) continue;
     try { if (!new URL(url).hostname) continue; } catch { continue; }
     const l = st.links.get(url);
     if (l) { l.at = Math.max(l.at, at); st.links.delete(url); st.links.set(url, l); }
@@ -121,7 +133,7 @@ function claudeLine(st, x, where, sub) {
   // The line after a prompt with pasted pictures names the files they came from, in their order.
   if (x.isMeta) {
     for (const b of c) {
-      const m = b?.type === "text" && PASTE_SOURCE.exec(b.text.trim()), img = m && st.pasted.shift();
+      const m = b?.type === "text" && str(b.text).length <= PATH_MAX + 64 && PASTE_SOURCE.exec(str(b.text).trim()), img = m && st.pasted.shift();
       if (img) { img.path = m[1]; img.name = baseName(m[1]); }
     }
     return;
@@ -168,7 +180,8 @@ function codexLine(st, x, where) {
     let named = "";
     p.content.forEach((b, i) => {
       if (b?.type === "input_text" || b?.type === "output_text") {
-        const m = CODEX_PATH.exec(str(b.text));
+        // The line that names a pasted picture's file is that and no more: a long text is not searched for one.
+        const m = str(b.text).length <= PATH_MAX + 256 ? CODEX_PATH.exec(str(b.text)) : null;
         if (m) named = m[1];
         else if (!CODEX_NOISE.test(str(b.text))) addLinks(st, b.text, p.role === "user" ? "user" : "session", at);
         return;
@@ -256,15 +269,56 @@ const KEY = /^(\d{1,15})\.(\d{1,9})\.([amrco])\.(\d{1,6})(?:\.(\d{1,6}))?$/;
 async function image(session, key) {
   const m = KEY.exec(str(key));
   if (!m || !session?.file || (session.agent !== "Claude" && session.agent !== "Codex")) return null;
-  const len = Number(m[2]);
-  if (len > 4 * IMAGE_BYTES_MAX) return null;
+  // The key is the caller's word: memory is taken only for a line that items() could have listed a picture from,
+  // and that is in the transcript as it is now.
+  const from = Number(m[1]), len = Number(m[2]);
+  if (len > LINE_BYTES_MAX) return null;
   let buf;
   const fh = await fs.promises.open(session.file, "r").catch(() => null);
   if (!fh) return null;
-  try { buf = await readAt(fh, Number(m[1]), len); } finally { await fh.close(); }
+  try {
+    if (from + len > (await fh.stat()).size) return null;
+    buf = await readAt(fh, from, len);
+  } finally { await fh.close(); }
   const x = parse(buf.toString("utf8"));
   const b = session.agent === "Codex" ? codexBlock(x, m[3], Number(m[4])) : claudeBlock(x, m[3], Number(m[4]), Number(m[5] || 0));
   return b && IMAGE_TYPES.has(b.type) && typeof b.data === "string" && b.data.length <= IMAGE_BYTES_MAX ? { type: b.type, data: b.data } : null;
 }
 
-module.exports = { items, image, _test: { cache, addLinks, newState } };
+// An answer of items() as the page may draw it, whoever gave it - this computer or, over a link, another one whose
+// word is not taken for its shape: null (nothing to read), { error: "offline" | "update" | "failed" }, or the three
+// lists, each no longer than the host keeps and each item with the known fields alone, of their types and lengths.
+const text = (v, max) => str(v).slice(0, max);
+const count = v => (Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+const whose = v => (v === "user" ? "user" : "session");
+const list = (v, max, item) => v.slice(0, max).map(x => (x && typeof x === "object" ? item(x) : null)).filter(Boolean);
+function shapeItems(r) {
+  if (r === null || r === undefined) return null;
+  if (typeof r !== "object") return { error: "failed" };
+  if (r.error) return { error: r.error === "offline" || r.error === "update" ? r.error : "failed" };
+  if (![r.images, r.files, r.links].every(Array.isArray)) return { error: "failed" };
+  return {
+    images: list(r.images, IMAGES_MAX, x => {
+      const key = KEY.test(str(x.key)) ? x.key : "", path = text(x.path, PATH_MAX);
+      if (!key && !path) return null;
+      return { key, at: count(x.at), from: whose(x.from), type: IMAGE_TYPES.has(x.type) ? x.type : "", bytes: count(x.bytes), path, name: text(x.name, NAME_MAX) };
+    }),
+    files: list(r.files, FILES_MAX, x => {
+      const path = text(x.path, PATH_MAX);
+      return path ? { path, name: text(x.name, NAME_MAX) || baseName(path), op: x.op === "write" ? "write" : "edit", at: count(x.at), n: Math.max(1, count(x.n)) } : null;
+    }),
+    links: list(r.links, LINKS_MAX, x => {
+      const url = str(x.url);
+      if (url.length > LINK_MAX || !/^https?:\/\//i.test(url)) return null;
+      try { if (!new URL(url).hostname) return null; } catch { return null; }
+      return { url, from: whose(x.from), at: count(x.at) };
+    })
+  };
+}
+// One picture of image() as the page's data: address, or "" when the answer is not a picture a page may draw.
+function shapeImage(r) {
+  const ok = r && typeof r === "object" && IMAGE_TYPES.has(r.type) && typeof r.data === "string" && r.data.length <= IMAGE_BYTES_MAX && /^[A-Za-z0-9+/]*={0,2}$/.test(r.data);
+  return ok ? `data:${r.type};base64,${r.data}` : "";
+}
+
+module.exports = { items, image, shapeItems, shapeImage, _test: { cache, addLinks, newState } };

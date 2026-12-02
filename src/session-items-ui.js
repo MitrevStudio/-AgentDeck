@@ -21,6 +21,7 @@
   let items = null;    // its answer
   let state = "";      // "" | "loading" | "none" | "offline" | "update" | "failed"
   let ask = 0, timer = 0, sig = "";
+  let asking = null;   // the target whose answer is awaited
   const pictures = new Map(); // "<session key>|<picture key or path>" -> a promise of its data: address ("" when gone)
 
   const targetOf = x => (x && (x.agent === "Claude" || x.agent === "Codex") && x.sessionId
@@ -69,15 +70,21 @@
       if (next.id) load();
     } else if (next.title !== target.title) { target.title = next.title; const w = box.querySelector(".setup-where"); if (w) w.textContent = w.title = next.title || ""; }
     // One timer for as long as this part shows: this is called at every redraw of the panes, and must not put it off.
-    timer ||= setInterval(() => { if (target?.id && !document.hidden) load(); }, REFRESH_MS);
+    // It asks again only once the last question is answered: a new one gives the earlier answer up, so with answers
+    // slower than the timer (a computer through the relay) none would ever be drawn.
+    timer ||= setInterval(() => { if (target?.id && !document.hidden && asking !== target) load(); }, REFRESH_MS);
     if (redrawHeads) redrawPaneHeads();
   }
   async function load() {
     const me = target, n = ++ask;
     let r, failed = false;
+    asking = me;
     try { r = await window.manager.getSessionItems(me.node, me.agent, me.id); } catch { failed = true; }
+    if (asking === me) asking = null;
     if (n !== ask || target !== me) return;
-    const next = failed ? "failed" : !r ? "none" : r.error ? r.error : "";
+    // Main gives the lists or says why not; anything else is a failure, said as one.
+    const lists = r && !r.error && TABS.every(name => Array.isArray(r[name]));
+    const next = failed ? "failed" : !r ? "none" : r.error ? (r.error === "offline" || r.error === "update" ? r.error : "failed") : lists ? "" : "failed";
     const nextSig = next || `${r.images.length}:${r.images[0]?.key}:${r.images[0]?.at}|${r.files.length}:${r.files[0]?.at}:${r.files[0]?.n}|${r.links.length}:${r.links[0]?.at}`;
     if (nextSig === sig && next === state) return; // nothing new: what is shown (and scrolled) stays
     sig = nextSig; state = next; items = next ? null : r;
@@ -91,7 +98,7 @@
   const dirOf = p => p.replace(/[^\\/]+$/, "").replace(/[\\/]$/, "");
   const count = name => (items ? items[name].length : 0);
   function render() {
-    const tabs = TABS.map(name => `<button type="button" role="tab" data-tab="${name}" aria-selected="${name === shownTab}" class="${name === shownTab ? "on" : ""}">${esc(t(`items.tab.${name}`))}<span class="n">${count(name)}</span></button>`).join("");
+    const tabs = TABS.map(name => `<button type="button" role="tab" data-tab="${name}" aria-selected="${name === shownTab}" class="${name === shownTab ? "on" : ""}">${esc(t(`items.tab.${name}`))}<span class="n">${esc(count(name))}</span></button>`).join("");
     box.innerHTML = `<div class="side-sec-head"><h2>${esc(t("items.title"))}</h2><span class="setup-where" title="${esc(target?.title || "")}">${esc(target?.title || "")}</span>
       <span class="side-tools"><button class="icon-btn" type="button" data-si="close" title="${esc(t("common.close"))}" aria-label="${esc(t("common.close"))}">${icon("x")}</button></span></div>
       <div class="seg si-tabs" role="tablist">${tabs}</div><div class="si-body" role="tabpanel"></div>`;

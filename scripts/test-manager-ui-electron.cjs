@@ -79,6 +79,11 @@ const FIXTURE = `(() => {
     },
     // Agent setup (agent-setup-ui.js): what the page asked main for, and the answer.
     getAgentSetup: async (node, dir) => { (fx.setupAsked ||= []).push([node, dir]); return fx.setupAnswer; },
+    // The panel's Session part (session-items-ui.js): what was asked, and the answer - at once, or held until released.
+    getSessionItems: (node, agent, id) => {
+      (fx.itemsAsked ||= []).push([node, agent, id]);
+      return fx.itemsHold ? new Promise(resolve => { fx.itemsRelease = () => resolve(fx.itemsAnswer ?? null); }) : fx.itemsAnswer ?? null;
+    },
     copyText: async text => { fx.copied.push(text); }, gitQuery: async () => ({ status: fx.git.repos.r1, branches: ['main'], remotes: ['origin'], worktrees: [], operation: '' })
   };
   // Answers come a moment later, as over IPC: never within the turn that asked.
@@ -1050,6 +1055,30 @@ app.whenReady().then(async () => {
   // An older computer, or an error, is said in the panel.
   await evaluate("fx.setupAnswer = { error: 'failed', message: 'Boom' }"); await click('#agentSetupRefresh'); await settle(100);
   assert.match(await evaluate("$('agentSetupBody').textContent"), /Boom/);
+
+  // ---------- the panel's second part, Session (session-items-ui.js): what the focused pane's session left behind ----------
+  // An answer that takes longer than the timer between two questions: no second question while it is awaited (which
+  // would give the first answer up), and it is drawn when it comes.
+  const itemsAt = Date.now() - 60000;
+  await evaluate(`fx.itemsHold = true; fx.itemsAnswer = { images: [], files: [{ path: 'D:/repos/parent-repo/apps/child-app/notes/PLAN.md', name: 'PLAN.md', op: 'write', at: ${itemsAt}, n: 1 }],
+    links: [{ url: 'https://example.test/docs/page', from: 'user', at: ${itemsAt} }] }; 0`);
+  await click('#panelTabs [data-panel-tab="session"]'); await settle(100);
+  assert.deepEqual(await evaluate("fx.itemsAsked"), [["", "Codex", "cx1"]], "the focused pane's session is asked for");
+  assert.equal(await evaluate("document.querySelector('#sessionItems .si-note .spinner') !== null"), true, 'it says it reads');
+  await settle(5400);
+  assert.equal(await evaluate("fx.itemsAsked.length"), 1, 'no second question while the first is awaited');
+  await evaluate("fx.itemsHold = false; fx.itemsRelease(); 0"); await settle(100);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('#sessionItems .si-tabs .n')].map(n => n.textContent)"), ['0', '1', '1']);
+  // An answer that is not the lists: said as a failure, and nothing of it becomes a part of the page.
+  await evaluate("fx.itemsAnswer = { images: { length: '<b id=\"siBad\">x</b>' }, files: [], links: [] }; 0");
+  await click('#panelTabs [data-panel-tab="setup"]'); await click('#panelTabs [data-panel-tab="session"]'); await settle(100);
+  assert.deepEqual(await evaluate("[document.querySelector('#siBad') === null, document.querySelector('#sessionItems .si-note')?.textContent, [...document.querySelectorAll('#sessionItems .si-tabs .n')].map(n => n.textContent).join()]"),
+    [true, 'The session could not be read.', '0,0,0']);
+  await evaluate("fx.itemsAnswer = { error: '<b id=\"siBad\">x</b>' }; 0");
+  await click('#panelTabs [data-panel-tab="setup"]'); await click('#panelTabs [data-panel-tab="session"]'); await settle(100);
+  assert.deepEqual(await evaluate("[document.querySelector('#siBad') === null, document.querySelector('#sessionItems .si-note')?.textContent]"), [true, 'The session could not be read.']);
+  await evaluate("fx.itemsAnswer = null; 0");
+  await click('#panelTabs [data-panel-tab="setup"]');
   await click('#agentSetupClose');
   assert.deepEqual(await evaluate("[$('agentSetup').hidden, document.querySelector('main').classList.contains('setup-open'), localStorage.getItem('agentdeck.agentSetupOpen')]"), [true, false, null]);
 

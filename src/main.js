@@ -46,6 +46,7 @@ const { normPath } = require("./shared/util");
 const { findIdea } = require("./shared/editors");
 const { HostError } = require("./host/errors");
 const { readAgentSetup } = require("./host/agent-setup");
+const { shapeItems, shapeImage } = require("./host/session-items");
 const { getProject, isPinned, setPin, setGroups, unpinEmptyGroups, repin, keyOf, keyify } = require("./host/registry");
 const atomicFile = require("./shared/atomic-file");
 // AgentDeck's own terminal tabs (prefs "sessionsIn": "tabs"); their output goes to the manager window only.
@@ -1847,14 +1848,12 @@ function registerIpc() {
   });
   // What a session left behind, for the "Session" part of the panel on the right (host/session-items.js): its
   // pictures, the files it wrote and the addresses named in it; node "" is this computer. -> { images, files, links }
-  // | null (nothing to read) | { error: "offline" | "update" } for another computer that is away or runs an older
-  // AgentDeck.
-  handle("session:items", (node, agent, id) => askSession(node, agent, id, s => host.items(s), "sessions.items", {}));
+  // | null (nothing to read) | { error: "offline" | "update" | "failed" } for another computer that is away, runs an
+  // older AgentDeck or answers with something else. Whoever answers, the page gets the shape it draws and no more
+  // (shapeItems): another computer's answer is only its word.
+  handle("session:items", async (node, agent, id) => shapeItems(await askSession(node, agent, id, s => host.items(s), "sessions.items", {})));
   // One of those pictures as a data: address, or "" when it is no longer there.
-  handle("session:image", async (node, agent, id, key) => {
-    const r = await askSession(node, agent, id, s => host.image(s, text(key, 64)), "sessions.image", { key: text(key, 64) });
-    return r && ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(r.type) && typeof r.data === "string" ? `data:${r.type};base64,${r.data}` : "";
-  });
+  handle("session:image", async (node, agent, id, key) => shapeImage(await askSession(node, agent, id, s => host.image(s, text(key, 64)), "sessions.image", { key: text(key, 64) })));
   // Deletes a session (launch.deleteSession): a Claude or Codex transcript goes to the Recycle Bin, an OpenCode
   // session is deleted by its CLI. The windows hear about it as "data:changed".
   handle("session:delete", async (agent, id) => {
