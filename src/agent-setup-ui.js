@@ -68,7 +68,7 @@
   function sync() {
     if (!open) return;
     const p = shownProject(), key = keyOf(p);
-    if (key === shown?.key) {
+    if (key === (shown?.key || "")) { // no project has the key "", and stays as drawn
       if (shown && p.name !== shown.name) { shown.name = p.name; drawHead(); }
       return;
     }
@@ -160,7 +160,7 @@
     button.setAttribute("aria-pressed", String(open));
     button.classList.toggle("on", open);
     if (remember) store.set(OPEN_KEY, open ? "1" : null);
-    if (open) { shown = null; sync(); } else { turn++; }
+    if (open) { shown = null; draw(); sync(); } else { turn++; }
   }
   button.addEventListener("click", () => setOpen(!open));
   $("agentSetupClose").addEventListener("click", () => setOpen(false));

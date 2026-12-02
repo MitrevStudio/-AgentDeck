@@ -286,6 +286,87 @@ test("A key named __proto__, constructor or toString is a plain key of its table
   assert.deepEqual(plugins.map(i => i.name), ["constructor"], "a plugin is on only where a settings file names it");
 });
 
+test("Front matter: a # inside quotes stays, a comment after a value goes, a long run of blanks is read at once", () => {
+  const fm = text => parseFrontMatter(`---\n${text}\n---\n`);
+  assert.equal(fm('description: "Fix issue #12 and C# code"').description, "Fix issue #12 and C# code");
+  assert.equal(fm("description: 'Fix issue #12, it''s C# code'").description, "Fix issue #12, it's C# code");
+  assert.equal(fm('description: "Quoted \\" # still inside" # a comment').description, 'Quoted " # still inside');
+  assert.equal(fm("description: 'Quoted'   # a comment").description, "Quoted");
+  assert.equal(fm("description: Plain text # a comment").description, "Plain text");
+  assert.equal(fm("description: Issue#12 and C#").description, "Issue#12 and C#", "a # with no blank before it is text");
+  assert.equal(fm('description: "Open quote and # a comment').description, '"Open quote and');
+  const started = Date.now();
+  assert.equal(fm(`description: a${" ".repeat(200000)}b`).description, `a${" ".repeat(200000)}b`);
+  assert.equal(fm(`description: a${" \t".repeat(100000)}`).description, "a");
+  assert.equal(fm(`description: "a"${" ".repeat(200000)}# c`).description, "a");
+  assert.ok(Date.now() - started < 2000, `long runs of blanks took ${Date.now() - started} ms`);
+});
+
+test("Claude: a .claude.json larger than the other files' limit is still read", async () => {
+  const big = path.join(temp, "big-home"), folder = path.join(big, "work", "big-project");
+  const filler = Object.fromEntries(Array.from({ length: 3000 }, (_, n) => [path.join(big, "work", `sample-${n}`), { history: ["x".repeat(400)] }]));
+  write(path.join(big, ".claude.json"), { mcpServers: { everywhere: { command: "everywhere-server" } }, projects: { ...filler, [folder]: { mcpServers: { here: { command: "here-server" } } } } });
+  assert.ok(fs.statSync(path.join(big, ".claude.json")).size > 1024 * 1024);
+  // Another file of that size is still refused.
+  write(path.join(folder, ".mcp.json"), { mcpServers: { huge: { command: "huge-server", note: "x".repeat(1100 * 1024) } } });
+  const c = agentOf(await readAgentSetup(folder, { home: big, env, platform: "win32" }), "Claude"), all = [...c.project, ...c.global];
+  assert.equal(find(c.global, "mcp", "everywhere").level, "user");
+  assert.equal(find(c.project, "mcp", "here").level, "local");
+  assert.equal(find(all, "mcp", "huge"), undefined);
+  const errors = all.filter(i => i.kind === "error");
+  assert.deepEqual(errors.map(e => e.name), [".mcp.json"]);
+  assert.match(errors[0].description, /Larger than 1024 KB/);
+});
+
+test("The home folder's own items are the user's alone, when it is the repository or the project", async () => {
+  const h = path.join(temp, "repo-home"), inside = path.join(h, "work", "inside");
+  fs.mkdirSync(path.join(h, ".git"), { recursive: true });
+  fs.mkdirSync(inside, { recursive: true });
+  write(path.join(h, ".claude", "skills", "mine", "SKILL.md"), md("mine", "The user's skill"));
+  write(path.join(h, ".claude", "commands", "note.md"), md("note", "The user's command"));
+  write(path.join(h, ".claude", "agents", "aide.md"), md("aide", "The user's subagent"));
+  write(path.join(h, ".claude", "settings.json"), { hooks: { Stop: [{ hooks: [{ type: "command", command: "say done" }] }] } });
+  write(path.join(h, ".agents", "skills", "shared", "SKILL.md"), md("shared", "The user's Codex skill"));
+  write(path.join(h, ".codex", "config.toml"), '[mcp_servers.docs]\ncommand = "docs-mcp"\n');
+  write(path.join(h, ".codex", "agents", "reviewer.toml"), 'name = "reviewer"\ndescription = "Reviews changes"\n');
+  write(path.join(h, ".codex", "hooks.json"), { hooks: { Stop: [{ hooks: [{ type: "command", command: "say done" }] }] } });
+  // A folder between the two is still the project's.
+  write(path.join(h, "work", ".claude", "skills", "between", "SKILL.md"), md("between", "From a folder above the project"));
+  for (const dir of [inside, h]) {
+    const r = await readAgentSetup(dir, { home: h, env, platform: "win32" }), where = dir === h ? "home as the project" : "home as the repository";
+    for (const agent of ["Claude", "Codex", "OpenCode"]) {
+      const a = agentOf(r, agent);
+      assert.deepEqual(a.project.filter(i => i.name !== "between"), [], `${agent}, ${where}: nothing of the home is the project's`);
+      assert.deepEqual(a.global.filter(i => i.overrides), [], `${agent}, ${where}: nothing is found twice`);
+      assert.deepEqual(a.global.filter(i => i.level !== "user"), [], `${agent}, ${where}`);
+    }
+    const names = agent => agentOf(r, agent).global.map(i => `${i.kind}:${i.name}`);
+    assert.deepEqual(names("Claude"), ["skill:mine", "command:note", "agent:aide", "hook:Stop"], where);
+    assert.deepEqual(names("Codex"), ["skill:shared", "agent:reviewer", "hook:Stop", "mcp:docs"], where);
+    assert.equal(Boolean(find(agentOf(r, "Claude").project, "skill", "between")), dir === inside, where);
+  }
+});
+
+test("A JSON file's error names its kind and place, never a piece of the file", async () => {
+  const j = path.join(temp, "json-home"), folder = path.join(j, "json-project");
+  const NEEDLE = "abcdefghijklmnop";
+  write(path.join(folder, ".mcp.json"), `{\n  "mcpServers": { "tool": { "env": { "SAMPLE_API_KEY": ${NEEDLE}, "OTHER": "${NEEDLE}" } } }\n}\n`);
+  write(path.join(folder, ".claude", "settings.json"), `{ "env": { "SAMPLE_API_KEY": "${NEEDLE}" }\n  "hooks": {} }`);
+  write(path.join(folder, ".claude", "settings.local.json"), `{ "k": }`);
+  write(path.join(folder, "opencode.jsonc"), `{\n  /* a comment\n     of two lines */ "mcp": { "search": { "url": "https://mcp.example.test/${NEEDLE}", }, },\n  "agent": ${NEEDLE}\n}`);
+  write(path.join(folder, ".codex", "hooks.json"), `{ "hooks": "${NEEDLE}`);
+  const r = await readAgentSetup(folder, { home: j, env, platform: "win32" });
+  const errors = r.agents.flatMap(a => [...a.project, ...a.global]).filter(i => i.kind === "error");
+  const by = name => errors.find(e => e.name === name).description;
+  assert.equal(by(".mcp.json"), "Unexpected token (line 2 column 56)");
+  assert.equal(by("settings.json"), "Expected ',' or '}' after property value (line 2 column 3)");
+  assert.equal(by("settings.local.json"), "Unexpected token");
+  assert.equal(by("opencode.jsonc"), "Unexpected token (line 4 column 12)", "the place is the file's, comments and all");
+  assert.equal(by("hooks.json"), "Unterminated string (line 1 column 29)");
+  assert.equal(errors.length, 5);
+  for (const e of errors) for (const piece of [NEEDLE, NEEDLE.slice(0, 4), "API_KEY", "mcp.example"]) assert.ok(!e.description.includes(piece), `${e.name}: ${e.description}`);
+});
+
 test("Mesh: agentSetup.get answers for a folder of the host, and refuses a relative one", async () => {
   const { createServed } = require("../src/mesh/serve");
   const host = Object.assign(new EventEmitter(), { home, sessions: {}, terminals: {}, launch: {}, git: {}, setup: {} });

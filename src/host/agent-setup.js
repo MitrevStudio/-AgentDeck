@@ -5,7 +5,8 @@
 //
 // Only the folders and files each agent is known to read are looked at - no tree is walked: a folder of skills is
 // listed one level deep, a folder of commands two, at most MAX_ENTRIES entries each, and a file is read only up to
-// MAX_FILE bytes (a Markdown file only its first FRONT_BYTES, for its front matter). A file that is missing is
+// MAX_FILE bytes (a Markdown file only its first FRONT_BYTES, for its front matter; Claude's .claude.json, which
+// grows with every project it has seen, up to MAX_STATE_FILE). A file that is missing is
 // nothing; one that cannot be read or parsed is an error item of its group, never a throw.
 //
 // Secrets never leave: an MCP server's env and headers go out as their names alone, its arguments, URL and command
@@ -23,6 +24,7 @@ const { parseJsonc, parseToml, parseFrontMatter } = require("./config-text");
 const fsp = fs.promises;
 const MAX_ENTRIES = 300;
 const MAX_FILE = 1024 * 1024;
+const MAX_STATE_FILE = 16 * 1024 * 1024;
 const FRONT_BYTES = 16 * 1024;
 const DESCRIPTION_MAX = 300;
 const PARENTS_MAX = 40; // folders looked at above the project, at most
@@ -89,10 +91,34 @@ async function readText(file, { max = MAX_FILE, cut = false } = {}) {
     return buf.subarray(0, bytesRead).toString("utf8");
   } finally { await fh.close(); }
 }
-async function readJson(file, { jsonc = false } = {}) {
-  const text = await readText(file);
-  if (text === null) return null;
-  return jsonc ? parseJsonc(text) : JSON.parse(text.replace(/^\uFEFF/, ""));
+async function readJson(file, { jsonc = false, max = MAX_FILE } = {}) {
+  const raw = await readText(file, { max });
+  if (raw === null) return null;
+  const text = raw.replace(/^\uFEFF/, "");
+  try { return jsonc ? parseJsonc(text) : JSON.parse(text); } catch (e) { throw e instanceof SyntaxError ? new SyntaxError(jsonErrorText(e, text)) : e; }
+}
+// What is wrong with a JSON file and where, in words of this file alone. The engine's own message quotes the text
+// around the place - which may be a key or a token - and an error item is shown in the panel and sent to other
+// computers, so only the kind of the error is taken from it, and the line and column are counted here.
+function jsonErrorText(e, text) {
+  const msg = String(e?.message || "");
+  const kind = /^Unexpected token/.test(msg) ? "Unexpected token"
+    : (/^Expected [A-Za-z ,'\]}:-]*?(?= in JSON)|^[A-Za-z][A-Za-z -]*/.exec(msg)?.[0] || "").replace(/ in JSON.*$/, "").trim() || "Not valid JSON";
+  let pos = -1;
+  const at = /at position (\d+)/.exec(msg);
+  if (at) pos = Number(at[1]);
+  else {
+    // No position, only up to ten characters on each side of it: found in the text when they are there once.
+    const m = /^Unexpected token '([\s\S]+?)', (\.\.\.)?"([\s\S]*)"(\.\.\.)? is not valid JSON$/.exec(msg);
+    const from = m && (m[2] || m[4]) ? text.indexOf(m[3]) : -1;
+    if (from >= 0 && from === text.lastIndexOf(m[3])) {
+      const guess = m[2] ? from + 10 : m[3].length - 10;
+      if (text.startsWith(m[1], guess)) pos = guess;
+    }
+  }
+  if (pos < 0 || pos > text.length) return kind;
+  const before = text.slice(0, pos), line = before.split("\n").length;
+  return `${kind} (line ${line} column ${pos - before.lastIndexOf("\n")})`;
 }
 // The entries of a folder, at most MAX_ENTRIES, sorted by name; [] when it is not there.
 async function listDir(dir) {
@@ -195,6 +221,9 @@ function upFrom(dir, stop = null) {
   return out;
 }
 const samePath = (a, b) => (process.platform === "win32" ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase() : path.resolve(a) === path.resolve(b));
+// The project's folders without the one whose `sub` is the user's own folder (the home, when it is the project, the
+// repository's root or above the root): what is in there is the user's, read as such, and is not listed twice.
+const notOf = (dirs, sub, users) => dirs.filter(d => !samePath(path.join(d, sub), users));
 // The repository a folder is in (the nearest folder above with .git), or null.
 async function gitRoot(dir) {
   for (const at of upFrom(dir)) if (fs.existsSync(path.join(at, ".git"))) return at;
@@ -239,7 +268,9 @@ async function readClaude(dir, { home, env, platform }) {
   // managed-settings.json and then managed-settings.d/*.json in name order.
   const managedFiles = [path.join(managed, "managed-settings.json"),
     ...(await listDir(path.join(managed, "managed-settings.d")).catch(() => [])).filter(e => /\.json$/i.test(e.name)).map(e => path.join(managed, "managed-settings.d", e.name))];
-  for (const [level, file] of [["user", path.join(config, "settings.json")], ["project", path.join(dir, ".claude", "settings.json")],
+  // The home folder opened as a project: its .claude is the user's, whose settings.json is read once, as the user's.
+  const own = samePath(path.join(dir, ".claude"), config) ? [] : [["project", path.join(dir, ".claude", "settings.json")]];
+  for (const [level, file] of [["user", path.join(config, "settings.json")], ...own,
     ["local", path.join(dir, ".claude", "settings.local.json")], ...managedFiles.map(f => ["managed", f])]) {
     const data = await tryRead(file, level, () => readJson(file));
     if (data && typeof data === "object") settings.push({ level, file, data });
@@ -250,7 +281,7 @@ async function readClaude(dir, { home, env, platform }) {
   // Skills, commands, subagents: the project's (.claude of the folder and of each folder above it up to the
   // repository's root, nearest first), the user's, and the managed ones.
   const repo = await gitRoot(dir);
-  const projectDirs = repo ? upFrom(dir, repo) : [path.resolve(dir)];
+  const projectDirs = notOf(repo ? upFrom(dir, repo) : [path.resolve(dir)], ".claude", config);
   for (const d of projectDirs) {
     const base = path.join(d, ".claude");
     if (!(await isDir(base))) continue;
@@ -266,7 +297,7 @@ async function readClaude(dir, { home, env, platform }) {
 
   // MCP: the user's and this project's entries of .claude.json, the project's .mcp.json, managed-mcp.json - which,
   // where it is, is the only one Claude loads.
-  const state = await tryRead(stateFile, "user", () => readJson(stateFile));
+  const state = await tryRead(stateFile, "user", () => readJson(stateFile, { max: MAX_STATE_FILE }));
   if (state) {
     mcpItems(state.mcpServers, "user", stateFile, items);
     const key = Object.keys(state.projects || {}).find(k => samePath(k, dir));
@@ -351,7 +382,8 @@ async function readCodex(dir, { home, env, platform }) {
   const readToml = async file => { const t = await readText(file); return t === null ? null : parseToml(t); };
   const repo = await gitRoot(dir);
   // The project's folders from the project up to the repository's root, nearest first (the nearest config wins).
-  const projectDirs = repo ? upFrom(dir, repo) : [path.resolve(dir)];
+  const allDirs = repo ? upFrom(dir, repo) : [path.resolve(dir)];
+  const projectDirs = notOf(allDirs, ".codex", codexHome);
   const userConfigFile = path.join(codexHome, "config.toml");
   const userConfig = await tryRead(userConfigFile, "user", () => readToml(userConfigFile));
   const trusted = trustOf(userConfig, dir, repo);
@@ -402,7 +434,7 @@ async function readCodex(dir, { home, env, platform }) {
   // CODEX_HOME/skills, the older place), the admin's /etc/codex/skills. Codex lists skills of the same name side by
   // side, so they are not folded into one.
   const skills = [];
-  for (const d of projectDirs) await readSkills(path.join(d, ".agents", "skills"), "project", skills);
+  for (const d of notOf(allDirs, ".agents", path.join(home, ".agents"))) await readSkills(path.join(d, ".agents", "skills"), "project", skills);
   await readSkills(path.join(home, ".agents", "skills"), "user", skills);
   await readSkills(path.join(codexHome, "skills"), "user", skills);
   if (systemDir) await readSkills(path.join(systemDir, "skills"), "admin", skills);

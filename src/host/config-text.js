@@ -4,7 +4,8 @@
 // into an error item of the file. Nothing here reads a file itself.
 
 // ---------- JSON with comments ----------
-// Comments (// and /* */) and commas before a closing bracket go, strings stay as they are; then JSON.parse.
+// Comments (// and /* */) and commas before a closing bracket go, strings stay as they are; then JSON.parse. What
+// goes leaves blanks and its line ends behind, so a place JSON.parse names is the same place in the file.
 function parseJsonc(text) {
   const s = String(text).replace(/^﻿/, "");
   let out = "";
@@ -21,6 +22,7 @@ function parseJsonc(text) {
     } else if (c === "/" && s[i + 1] === "*") {
       const end = s.indexOf("*/", i + 2);
       if (end < 0) throw new SyntaxError("Unclosed comment");
+      out += s.slice(i, end + 2).replace(/[^\n]/g, " ");
       i = end + 1;
     } else out += c;
   }
@@ -36,7 +38,7 @@ function parseJsonc(text) {
     } else if (c === ",") {
       let j = i + 1;
       while (j < out.length && /\s/.test(out[j])) j++;
-      if (out[j] !== "}" && out[j] !== "]") clean += c;
+      clean += out[j] === "}" || out[j] === "]" ? " " : c;
     } else clean += c;
   }
   return JSON.parse(clean);
@@ -213,6 +215,22 @@ function parseToml(text) {
 }
 
 // ---------- front matter ----------
+// A value without the comment after it. A comment starts at a # after a blank, and only outside quotes: a quoted
+// value ends at its closing quote, whatever it holds. One pass over the line, however long a run of blanks is.
+function withoutComment(v) {
+  const q = v[0];
+  if (q === '"' || q === "'") {
+    let j = 1;
+    for (; j < v.length; j++) {
+      if (q === '"' && v[j] === "\\") j++;
+      else if (v[j] === q) { if (q === "'" && v[j + 1] === "'") j++; else break; }
+    }
+    if (j < v.length && /^[ \t]*(#|$)/.test(v.slice(j + 1))) return v.slice(0, j + 1);
+  }
+  for (let j = 1; j < v.length; j++) if (v[j] === "#" && (v[j - 1] === " " || v[j - 1] === "\t")) return v.slice(0, j);
+  return v;
+}
+
 // The `key: value` lines between the first two `---` lines of a Markdown file, as plain text: quoted values unquoted,
 // a folded or literal block (`>` / `|`) and a value on the next indented lines joined with spaces. Lists and nested
 // maps are kept as the text of their lines. null when the file has no front matter.
@@ -226,7 +244,7 @@ function parseFrontMatter(text) {
   for (let n = 0; n < lines.length; n++) {
     const m = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(lines[n]);
     if (!m) continue;
-    let v = m[2].replace(/\s+#.*$/, "").trim();
+    let v = withoutComment(m[2]).trim();
     if (v === "" || /^[>|][+-]?$/.test(v)) {
       const more = [];
       while (n + 1 < lines.length && (/^\s+\S/.test(lines[n + 1]) || lines[n + 1].trim() === "")) more.push(lines[++n].trim());
