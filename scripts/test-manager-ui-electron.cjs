@@ -274,7 +274,7 @@ app.whenReady().then(async () => {
   assert.equal(await evaluate("document.querySelector('.size-chip').textContent"), '120×32 · StudioPc');
   assert.equal(await evaluate("document.querySelector('.pane').classList.contains('sized')"), true);
   assert.deepEqual(await evaluate("(() => { const v = termViews.get('x1').term; return [v.cols, v.rows]; })()"), [120, 32], "the terminal is drawn in the size it has there");
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('.pane-tools [data-ws]')].map(b => b.dataset.ws)"), ['split-right', 'split-down', 'ports', 'take-size', 'stop', 'close-pane']);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.pane-tools [data-ws]')].map(b => b.dataset.ws)"), ['split-right', 'split-down', 'ports', 'items', 'take-size', 'stop', 'close-pane']);
   assert.equal(await evaluate("document.querySelector('[data-ws=stop]').classList.contains('danger')"), true);
   assert.equal(await evaluate("document.querySelector('[data-ws=close-pane]').title"), 'Hide the pane (Ctrl+Shift+W) · the terminal keeps running');
   assert.equal(await evaluate("document.querySelector('.wtab [data-ws=close-tab]').title"), 'Hide the tab');

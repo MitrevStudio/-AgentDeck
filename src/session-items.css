@@ -1,0 +1,42 @@
+/* "Session", the second part of the panel on the right (session-items-ui.js; the panel itself is styles.css's
+   .setup-panel): the two parts' switch, and three lists of what the session left behind - pictures, files, links. */
+.panel-tabs { flex: none; margin: 10px 10px 2px; }
+.panel-tabs > button { padding: 4px 6px; font-size: 12px; }
+.session-items { min-height: 0; }
+.session-items[hidden], #agentSetupSec[hidden] { display: none; }
+.si-tabs { flex: none; margin: 0 10px 8px; }
+.si-tabs > button { gap: 6px; padding: 4px 6px; font-size: 12px; white-space: nowrap; }
+.si-body { flex: 1; min-height: 0; overflow: hidden auto; padding: 0 10px 10px; }
+.si-note { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 32px 12px; color: var(--muted); font-size: 12.5px; line-height: 1.5; text-align: center; }
+.si-note .spinner { width: 14px; height: 14px; flex: none; }
+
+/* pictures */
+.si-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+.si-pic { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.si-thumb {
+  display: grid; place-items: center; aspect-ratio: 4 / 3; border: 1px solid var(--line); border-radius: var(--r-sm, 8px);
+  background: var(--bg); overflow: hidden; color: var(--faint); font-size: 11px; text-align: center;
+}
+.si-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.si-thumb .spinner { width: 14px; height: 14px; }
+.si-pic:hover .si-thumb, .si-pic:focus-visible .si-thumb { border-color: var(--accent-line); }
+.si-pic.gone { cursor: default; }
+.si-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.si-meta { flex: none; color: var(--faint); font-size: 11px; white-space: nowrap; }
+.si-pic .si-meta { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+.si-pic .si-meta .si-from { flex: none; }
+.si-from { padding: 0 5px; border-radius: var(--r-pill, 999px); background: var(--panel-2); color: var(--muted); }
+.si-from.user { background: var(--accent-weak); color: var(--accent); }
+
+/* files and links */
+.si-list { margin: 0; padding: 0; list-style: none; }
+.si-row { display: flex; align-items: center; gap: 2px; border-radius: var(--r-sm, 8px); }
+.si-row:hover, .si-row:focus-within { background: var(--panel-2); }
+.si-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 6px 4px 6px 8px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.si-main > .i { flex: none; width: 14px; height: 14px; color: var(--faint); }
+.si-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.si-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font-size: 11px; direction: rtl; text-align: left; }
+.si-row .si-meta { text-align: right; line-height: 1.35; }
+.si-row > .icon-btn { flex: none; width: 24px; height: 24px; margin-right: 4px; opacity: 0; }
+.si-row:hover > .icon-btn, .si-row:focus-within > .icon-btn { opacity: 1; }
+.si-row > .icon-btn .i { width: 13px; height: 13px; }

@@ -619,6 +619,7 @@ function renderPanes() {
   const sig = JSON.stringify([ws.activeSpace, tab?.id, root && getShape(root)]);
   $("panes").hidden = !tab;
   $("spaceEmpty").hidden = Boolean(tab);
+  if (!tab && typeof syncSessionItems === "function") syncSessionItems();
   if (!tab) {
     layoutSig = sig;
     // The last tab of the space went: its panes go from the page too (not only out of sight).
@@ -713,11 +714,13 @@ function renderPaneHeads(tab) {
         <button class="icon-btn" data-ws="split-down" title="${esc(t("ws.splitDown"))}">${icon("splitDown")}</button>
         ${many ? `<button class="icon-btn" data-ws="reset-panes" title="${esc(t("ws.resetPanes"))}" aria-label="${esc(t("ws.resetPanes"))}">${icon("equal")}</button>` : ""}
         ${many ? `<button class="icon-btn ${tab.zoom ? "on" : ""}" data-ws="zoom" title="${esc(t(tab.zoom ? "ws.unzoom" : "ws.zoom"))}">${icon("maximize")}</button>` : ""}
-        ${getPortsButtonHtml(x)}${getFilesButtonHtml(x)}
+        ${getPortsButtonHtml(x)}${getFilesButtonHtml(x)}${typeof getSessionItemsButtonHtml === "function" ? getSessionItemsButtonHtml(x) : ""}
         ${foreign ? `<button class="icon-btn on" data-ws="take-size" title="${esc(t("term.useMySize"))}" aria-label="${esc(t("term.useMySize"))}">${icon("fit")}</button>` : ""}
         <button class="icon-btn danger" data-ws="stop" title="${esc(t("term.stopAll"))}" aria-label="${esc(t("term.stopAll"))}">${icon("stop")}</button>
         <button class="icon-btn" data-ws="close-pane" title="${esc(t("ws.closePane"))}" aria-label="${esc(t("ws.closePane"))}">${icon("x")}</button>`);
   });
+  // The "Session" part of the panel on the right follows the focus, and the session the pane runs (session-items-ui.js).
+  if (typeof syncSessionItems === "function") syncSessionItems();
 }
 // ---------- ports (docs/PORT-FORWARDING.md 3) ----------
 // A pane's "Ports" button: what listens on the terminal's computer, opened in the browser here - forwarded first when
@@ -969,6 +972,12 @@ $("panes").addEventListener("click", e => {
   // The menu is of this pane whichever has the focus, and keeps the keyboard: nothing is focused for it.
   if (btn.dataset.ws === "ports") return openPortsMenu(btn, term).catch(err => toast(err.message, true));
   if (btn.dataset.ws === "files") return openFilesDialog(term).catch(err => toast(err.message, true));
+  // What the pane's session left behind (session-items-ui.js): the panel on the right shows the focused pane's, so
+  // the pane is focused first; the button of the pane it already shows closes it.
+  if (btn.dataset.ws === "items") {
+    const was = tab?.focus === term;
+    return (was ? Promise.resolve() : runWorkspace("focus", { term })).then(() => toggleSessionItems(was));
+  }
   focusAfterRender = true;
   const run = () => {
     if (btn.dataset.ws === "split-right") return runWorkspace("split", { dir: "right" });

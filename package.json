@@ -13,6 +13,7 @@
     "setup:linux": "node node_modules/electron/install.js && electron-rebuild -f -o node-pty",
     "check": "node scripts/check.js",
     "test:image-paste": "node scripts/test-image-paste.js",
+    "test:session-items": "node scripts/test-session-items.js",
     "test:terminal-env": "node scripts/test-terminal-env.js",
     "test:terminal-copy": "node scripts/test-terminal-copy.js",
     "test:term-links": "node scripts/test-term-links.js",

@@ -40,6 +40,11 @@ contextBridge.exposeInMainWorld("manager", {
   refreshUsage: () => ipcRenderer.invoke("usage:refresh"),
   onUsageChanged: cb => ipcRenderer.on("usage:changed", (_e, u) => cb(u)),
   getPreview: (agent, id) => ipcRenderer.invoke("session:preview", agent, id),
+  // What a session left behind, for the "Session" part of the panel on the right (node "" is this computer): ->
+  // { images, files, links } newest first | null | { error: "offline" | "update" }; and one of its pictures as a
+  // data: address ("" when it is gone).
+  getSessionItems: (node, agent, id) => ipcRenderer.invoke("session:items", node, agent, id),
+  getSessionImage: (node, agent, id, key) => ipcRenderer.invoke("session:image", node, agent, id, key),
   getGitDiff: (node, root, file) => ipcRenderer.invoke("git:diff", node, root, file),
   // What each agent loads in a project (host/agent-setup.js): { value } or { error, message }. Read only.
   getAgentSetup: (node, dir) => ipcRenderer.invoke("agentSetup:get", node, dir),

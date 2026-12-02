@@ -14,6 +14,7 @@
 <link rel="stylesheet" href="../node_modules/@xterm/xterm/css/xterm.css">
 <link rel="stylesheet" href="terminals.css">
 <link rel="stylesheet" href="files.css">
+<link rel="stylesheet" href="session-items.css">
 <link rel="stylesheet" href="meetings/ui/meetings.css">
 <script src="i18n.js"></script>
 </head>
@@ -92,7 +93,14 @@
   <!-- Agent setup (agent-setup-ui.js): each agent's skills, commands, subagents, hooks and MCP servers for the shown project. View only. -->
   <div class="splitter setup-splitter" id="agentSetupSplitter" role="separator" aria-orientation="vertical" tabindex="0" data-i18n-title="agentSetup.splitter" hidden></div>
   <aside class="side setup-panel" id="agentSetup" data-i18n-aria-label="agentSetup.title" hidden>
-    <section class="side-sec setup-sec">
+    <!-- The panel's two parts (session-items-ui.js): the project's agent setup, and what the focused pane's session left behind. -->
+    <div class="seg panel-tabs" id="panelTabs" role="tablist">
+      <button type="button" role="tab" data-panel-tab="setup" aria-controls="agentSetupSec" data-i18n="panel.tab.setup"></button>
+      <button type="button" role="tab" data-panel-tab="session" aria-controls="sessionItems" data-i18n="panel.tab.session"></button>
+    </div>
+    <!-- Session (session-items-ui.js): the pictures, written files and links of the focused pane's session. -->
+    <section class="side-sec setup-sec session-items" id="sessionItems" role="tabpanel" hidden></section>
+    <section class="side-sec setup-sec" id="agentSetupSec" role="tabpanel">
       <div class="side-sec-head"><h2 data-i18n="agentSetup.title"></h2><span class="setup-where" id="agentSetupWhere"></span>
         <span class="side-tools">
           <button class="icon-btn" id="agentSetupRefresh" type="button" data-i18n-title="agentSetup.refresh" data-i18n-aria-label="agentSetup.refresh"><span data-icon="refresh"></span></button>
@@ -153,6 +161,7 @@
 <script src="renderer.js"></script>
 <script src="files-ui.js"></script>
 <script src="agent-setup-ui.js"></script>
+<script src="session-items-ui.js"></script>
 <script src="meetings/ui/shared.js"></script>
 <script src="meetings/ui/markdown.js"></script>
 <script src="meetings/ui/player.js"></script>

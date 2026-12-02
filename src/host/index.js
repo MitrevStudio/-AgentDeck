@@ -32,6 +32,7 @@ const { readIdentity, prune: pruneCodexLinks } = require("./codex-link");
 const { createOpenCodeLive } = require("./opencode-live");
 const { createOpenCodeLink } = require("./opencode-link");
 const sessionPreview = require("./session-preview");
+const sessionItems = require("./session-items");
 const gitStatus = require("./git-status");
 const usage = require("./usage");
 
@@ -331,6 +332,8 @@ function createHost({ dataDir, home, isExcluded, untitled, noLauncher, log = () 
   // terminals, launch, viewers, tabs, liveSessions (with term), liveAgents and restoreTerminals come from equipTerminals.
   return Object.assign(host, {
     dataDir, home, sessions, sendText, setup, findTranscript, preview, search,
+    // What a session left behind (session-items.js): its pictures, the files it wrote and the addresses named in it.
+    items: s => sessionItems.items(s), image: (s, key) => sessionItems.image(s, key),
     git: gitStatus, usage, limits, resources, start, flush, stop
   });
 }
