@@ -20,7 +20,8 @@
 //   * a link that is not http or https opens nothing;
 //   * a double click opens once;
 //   * with "a window of AgentDeck's" chosen, a click opens the page in a window that has none of AgentDeck's
-//     interfaces (no preload) and cookies of its own, and nothing goes to the system's browser;
+//     interfaces (no preload) and cookies of its own, and nothing goes to the system's browser; the page comes
+//     through the proxy of Settings -> Network (a small one on loopback here);
 //   * the manager page cannot open a window by itself: what asks for one goes the same way as a link;
 //   * the choice is saved in settings.json; quitting leaves no process behind.
 //
@@ -246,6 +247,16 @@ async function main() {
   await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
   stops.push(() => server.close());
   const base = `http://127.0.0.1:${server.address().port}`;
+  // The proxy of Settings -> Network: it passes on what is asked for the page above, and says so.
+  const proxied = [];
+  const proxy = http.createServer((req, res) => {
+    proxied.push(req.url);
+    if (!req.url.startsWith(base)) { res.statusCode = 502; return void res.end(); }
+    http.get(req.url, from => { res.writeHead(from.statusCode, from.headers); from.pipe(res); }).on("error", () => { res.statusCode = 502; res.end(); });
+  });
+  proxy.on("connect", (_req, socket) => socket.destroy()); // nothing of https is let out of the test
+  await new Promise((resolve, reject) => proxy.once("error", reject).listen(0, "127.0.0.1", resolve));
+  stops.push(() => proxy.close());
   const PLAIN = `${base}/plain?n=42`, BEHIND = `${base}/behind-the-text`, WINDOWED = `${base}/asked-by-the-page`;
 
   // ---------- the program that prints the links ----------
@@ -260,7 +271,10 @@ async function main() {
 `);
 
   // ---------- the profile: English, one project, no edge handle, no notifications, no update checks ----------
-  fs.writeFileSync(path.join(profile, "settings.json"), JSON.stringify({ ui: { language: "en", autoUpdate: false }, edgeHandle: { show: false }, notify: { on: false } }));
+  // The network: one proxy for everything, this machine's own addresses included ("<-loopback>": Chromium goes
+  // straight to them otherwise).
+  fs.writeFileSync(path.join(profile, "settings.json"), JSON.stringify({ ui: { language: "en", autoUpdate: false }, edgeHandle: { show: false }, notify: { on: false },
+    network: { mode: "manual", proxy: `127.0.0.1:${proxy.address().port}`, bypass: "<-loopback>" } }));
   fs.writeFileSync(path.join(profile, "node", "node.json"), JSON.stringify({ name: "links-e2e", port: 0, discoverable: false }));
   fs.writeFileSync(path.join(profile, "registry.json"), JSON.stringify({ pathKeyVersion: 2, projects: [{ name: "link-notes", path: project }], removed: [], legacyRemoved: [], order: "activity", groups: [] }));
 
@@ -309,15 +323,12 @@ async function main() {
   const NOTHING = { opened: [], windows: [], dialogs: 0, others: [] };
 
   // ---------- a terminal with the links in it ----------
-  // The row's tools show while the pointer is on the row: the button is looked for once it is there, and the pointer
-  // goes straight to it.
-  const row = await el("#projects .proj[data-path] .proj-row", "the project's row");
-  await mouse({ type: "mouseMove", x: row.x, y: row.y });
-  await sleep(200);
-  const button = await until(() => ev(`(() => { const b = document.querySelector('#projects .proj[data-path] [data-action="terminal"]'), at = __lk.middle(b); return at && document.elementFromPoint(at.x, at.y)?.closest("[data-action]") === b ? at : null; })()`), "the project's terminal button shows", 5000);
-  await mouse({ type: "mouseMove", x: button.x, y: button.y });
-  await sleep(120);
-  await mouse({ type: "mouseDown", x: button.x, y: button.y, button: "left", clickCount: 1 }, { type: "mouseUp", x: button.x, y: button.y, button: "left", clickCount: 1 });
+  // The project is chosen with a click on its row; its page has the "Terminal" button (the one on the row shows only
+  // under the pointer, and a click sent to it does not always reach it).
+  await click(await el("#projects .proj[data-path] .proj-row", "the project's row"), "the project's row");
+  await until(() => ev(`(() => { const b = document.querySelector('#spaceEmpty [data-new="terminal"]'), at = __lk.middle(b); return Boolean(at && document.elementFromPoint(at.x, at.y)?.closest("[data-new]") === b); })()`), "the project's page with its Terminal button", 10000);
+  await click(await el('#spaceEmpty [data-new="terminal"]', "the Terminal button"), "the Terminal button");
+  await until(() => ev(`Boolean(document.querySelector("#panes .pane[data-term]"))`), "the terminal's pane", 30000, 150);
   await until(() => ev(`__lk.text().includes(">")`).catch(() => false), "the terminal's prompt", 90000, 200);
   await click(await el("#panes .pane[data-term] .xterm-screen", "the terminal"), "the terminal");
   await send("keys", { text: `& '${process.execPath}' '${printer}'`, key: "Enter" });
@@ -378,6 +389,7 @@ async function main() {
   assert.deepEqual(wins[0].reach, [], "the page reaches nothing of AgentDeck's: no preload, no Node");
   assert.equal(wins[0].ownCookies, true, "its cookies are not the app's");
   assert.deepEqual(hits, ["/plain?n=42"], "the page was loaded once");
+  assert.deepEqual(proxied.filter(u => u.startsWith(base)), [PLAIN], "and it came through the proxy of Settings -> Network");
   let after = await quiet();
   assert.deepEqual({ opened: after.opened, dialogs: after.dialogs, others: after.others }, { opened: [], dialogs: 0, others: [] }, "nothing goes to the system's browser, no question, no other window");
   await shot("03-opened-in-a-window-of-agentdeck");

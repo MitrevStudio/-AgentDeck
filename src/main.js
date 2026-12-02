@@ -1382,7 +1382,9 @@ function showManager() {
 // A web address clicked in a terminal (workspace-ui.js) opens where the user chose (prefs "linksIn"): in the system's
 // browser, or in a window of AgentDeck's own. Only http and https: the address may come from a program on another
 // computer, and any other scheme would start whatever is registered for it. The window is a plain browser page - no
-// preload, sandboxed, with cookies of its own (kept between runs) - so a site reaches nothing of AgentDeck's.
+// preload, sandboxed, with cookies of its own (kept between runs) - so a site reaches nothing of AgentDeck's. It goes
+// through the proxy of Settings -> Network as the app's own requests do (network.js keeps its session configured), and
+// a proxy that asks for a sign-in gets the saved one; a website's own sign-in is the page's.
 async function openLink(address) {
   let url;
   try { url = new URL(address); } catch { throw new Error(t("errors.invalidData")); }
@@ -1390,7 +1392,13 @@ async function openLink(address) {
   if (prefs.get().linksIn !== "app") { await shell.openExternal(url.href); return; }
   const win = new BrowserWindow({
     width: 1200, height: 820, autoHideMenuBar: true, icon: makeIcon(64),
-    webPreferences: { partition: "persist:links", sandbox: true, contextIsolation: true, nodeIntegration: false }
+    webPreferences: { partition: network.LINKS_PARTITION, sandbox: true, contextIsolation: true, nodeIntegration: false }
+  });
+  const signIn = network.loginHandler();
+  win.webContents.on("login", (event, _details, authInfo, callback) => {
+    if (!authInfo?.isProxy) return;
+    event.preventDefault();
+    signIn(authInfo, callback);
   });
   win.loadURL(url.href).catch(err => console.error("Could not load the link:", err.message));
 }

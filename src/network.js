@@ -7,8 +7,8 @@
 // does none of that.
 //
 // Modes: "system" (the default: whatever Windows uses), "pac" (a configuration script at pacUrl), "manual" (one proxy
-// and a bypass list) and "direct". They apply to the default session, which the requests below use, and to
-// electron-updater's own session.
+// and a bypass list) and "direct". They apply to the default session, which the requests below use, to
+// electron-updater's own session, and to the session of the windows a terminal's link opens in (main.js openLink).
 //
 // A proxy that wants a user name and password (Basic, Digest; NTLM when the Windows sign-in is not accepted) gets the
 // saved ones, once per request: asked again, it has refused them, and the request fails as "rejected" instead of
@@ -31,6 +31,8 @@ const defaults = Object.freeze({ mode: "system", pacUrl: "", proxy: "", bypass: 
 // electron-updater's partition and options (electron-updater/out/electronHttpExecutor.js): whichever side asks
 // first creates the session, so both must ask for the same one.
 const UPDATER_PARTITION = "electron-updater";
+// The windows AgentDeck opens for a terminal's link: cookies of their own, kept between runs, and the same proxy.
+const LINKS_PARTITION = "persist:links";
 // Gemini's API host: what the connection test asks, and what a terminal's proxy is resolved for.
 const PROBE_URL = "https://generativelanguage.googleapis.com/";
 const TEST_PARTITION = "agentdeck-network-test"; // in memory; the test never touches the sessions in use
@@ -141,7 +143,7 @@ async function configure(ses, config) {
   await ses.forceReloadProxyConfig();
 }
 
-const sessions = () => [session.defaultSession, session.fromPartition(UPDATER_PARTITION, { cache: false })];
+const sessions = () => [session.defaultSession, session.fromPartition(UPDATER_PARTITION, { cache: false }), session.fromPartition(LINKS_PARTITION)];
 let generation = 0; // settings put in effect so far: a new proxy or sign-in starts the asking afresh
 function apply(s) {
   generation++;
@@ -386,4 +388,4 @@ async function terminalProxy() {
   return { url: `${scheme}${auth}${hostPort}`, noProxy: noProxy(s) };
 }
 
-module.exports = { start, state, save, test, fetch, loginHandler, terminalProxy, validate };
+module.exports = { start, state, save, test, fetch, loginHandler, terminalProxy, validate, LINKS_PARTITION };
