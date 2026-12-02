@@ -98,6 +98,8 @@ contextBridge.exposeInMainWorld("terminals", {
   takeSize: id => ipcRenderer.invoke("terminal:take-size", id),
   // Stop: the terminal ends on its computer, for every device (main finds the computer).
   stop: id => ipcRenderer.invoke("terminal:stop", id),
+  // A web link of a terminal: in the system's browser or a window of AgentDeck's, as chosen in Settings.
+  openLink: url => ipcRenderer.invoke("link:open", url),
   // The "Ports" menu of a pane (docs/PORT-FORWARDING.md 3; main.js listPorts). The window names a terminal and a port
   // number only: main finds the computer and builds every address.
   // -> { node, name, ports: [{ port, process, own }], forwards: [{ node, port, localPort }], saved: [port], error?:

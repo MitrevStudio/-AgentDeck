@@ -79,7 +79,7 @@ const AUTO_COMPACT_RECOMMENDED = PLAN === "max" ? 300000 : 150000;
 const CONTEXT_200K = 200000;
 // prefs.js: the themes ({id, group}, "system" first), TERMINAL_FONT_SIZES, UI_SCALES and AUTO_COMPACT_TOKENS, as the
 // prefs snapshot brings them.
-const { themes: THEMES = [], terminalFontSizes: TERM_FONT_SIZES, uiScales: UI_SCALES, autoCompactSizes: AUTO_COMPACT_SIZES, editors: EDITORS = ["vscode"], gitScopes: GIT_SCOPES = ["open", "all"] } = window.prefs;
+const { themes: THEMES = [], terminalFontSizes: TERM_FONT_SIZES, uiScales: UI_SCALES, autoCompactSizes: AUTO_COMPACT_SIZES, editors: EDITORS = ["vscode"], linkTargets: LINKS_IN = ["system", "app"], gitScopes: GIT_SCOPES = ["open", "all"] } = window.prefs;
 let general = { ...window.prefs };
 const dirty = new Set(); // tabs with unsaved edits: a language switch reloads the window
 function setDirty(tab, on) {
@@ -103,6 +103,7 @@ function renderGeneral() {
   const options = (list, value, label) => list.map(v => `<option value="${v}" ${v === value ? "selected" : ""}>${esc(label(v))}</option>`).join("");
   $("termFont").innerHTML = options(TERM_FONT_SIZES, general.terminalFontSize ?? 16, v => `${v} px${v === 16 ? ` · ${t("settings.general.default")}` : ""}`);
   $("editor").innerHTML = options(EDITORS, general.editor || "vscode", v => t(`settings.general.editor.${v}`));
+  $("linksIn").innerHTML = options(LINKS_IN, general.linksIn || "system", v => t(`settings.terminal.linksIn.${v}`));
   $("gitScope").innerHTML = options(GIT_SCOPES, general.gitScope || "open", v => t(`settings.git.scope.${v}`));
   $("uiScale").innerHTML = options(UI_SCALES, general.uiScale ?? 1, v => `${Math.round(v * 100)}%${v === 1 ? ` · ${t("settings.general.default")}` : ""}`);
   $("newWindow").checked = general.newWindow !== false;
@@ -184,6 +185,7 @@ $("autoCompact").addEventListener("change", async e => {
 $("autoCompactTokens").addEventListener("change", e => setPref("autoCompactTokens", Number(e.target.value)));
 $("termFont").addEventListener("change", e => setPref("terminalFontSize", Number(e.target.value)));
 $("editor").addEventListener("change", e => setPref("editor", e.target.value));
+$("linksIn").addEventListener("change", e => setPref("linksIn", e.target.value));
 $("gitScope").addEventListener("change", e => setPref("gitScope", e.target.value));
 $("uiScale").addEventListener("change", e => setPref("uiScale", Number(e.target.value)));
 $("dayView").addEventListener("change", e => setPref("dayView", e.target.checked));
