@@ -27,6 +27,7 @@
     "test:mobile-files": "node scripts/test-mobile-files.js",
     "test:mobile-files-live": "node scripts/test-mobile-files-live.js",
     "test:ports-app": "node scripts/test-ports-electron.cjs",
+    "test:links-app": "node scripts/test-links-electron.cjs",
     "test:files-app": "node scripts/test-files-electron.cjs",
     "test:mesh": "node scripts/test-mesh.js && node scripts/test-mesh-mapped-port.js",
     "test:remote-projects": "node scripts/test-remote-projects.js",
