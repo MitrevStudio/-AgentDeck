@@ -10,6 +10,10 @@ const { HostError } = require("./errors");
 
 const ENTER_DELAY_MS = 400;
 const TEXT_MAX = 20000;
+// The tabs onto whose line AgentDeck itself is typing right now, between a text and its Enter (here, and
+// keep-warm.js): a second text typed in between would be sent together with the first. Whoever types takes the tab
+// for that time, and nobody else of AgentDeck's types into a taken one.
+const typingInto = new Set();
 
 // terminals: terminals.js; liveSessions(): live.js, codex-live.js and opencode-live.js.
 function createSendText({ terminals, liveSessions }) {
@@ -32,13 +36,19 @@ function createSendText({ terminals, liveSessions }) {
   async function typeLine(tabId, text) {
     const line = toLine(text);
     if (!line) throw new HostError("invalidData");
-    if (!await isReady(tabId)) throw new HostError("agentNotReady");
-    terminals.type(tabId, line);
-    await sleep(ENTER_DELAY_MS);
-    if (!await isReady(tabId)) throw new HostError("agentStopped");
-    terminals.type(tabId, "\r");
+    // Looked at again after the answer: the tab may have been taken while it was awaited.
+    if (typingInto.has(tabId) || !await isReady(tabId) || typingInto.has(tabId)) throw new HostError("agentNotReady");
+    typingInto.add(tabId);
+    try {
+      terminals.type(tabId, line);
+      await sleep(ENTER_DELAY_MS);
+      if (!await isReady(tabId)) throw new HostError("agentStopped");
+      terminals.type(tabId, "\r");
+    } finally {
+      typingInto.delete(tabId);
+    }
   }
   return { tabOfSession, isReady, toLine, typeLine };
 }
 
-module.exports = { createSendText, TEXT_MAX };
+module.exports = { createSendText, typingInto, TEXT_MAX };

@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const { createKeepWarm, LEAD_MS, MIN_LEFT_MS, PING_TIMEOUT_MS, MAX_QUIET_MS } = require('../src/keep-warm');
 const { createAutopilot } = require('../src/autopilot');
+const { createSendText, typingInto } = require('../src/host/send-text');
 
 const MINUTE = 60 * 1000;
 const realNow = Date.now;
@@ -15,14 +16,15 @@ function rig({ busy = false } = {}) {
   const r = {
     tab: { id: 't1', agent: 'Claude', sessionId: 's1', exited: false, agentOnly: true },
     live: { agent: 'Claude', id: 's1', status: 'idle', statusAt: clock - 1000, subagents: [] },
-    cache: null, typed: [], notes: [], lastInputAt: 0, changes: 0, busy
+    cache: null, typed: [], notes: [], lastInputAt: 0, changes: 0, busy, asked: [], fresh: null
   };
   r.keep = createKeepWarm({
     terminals: {
       getTabs: () => (r.tab ? [r.tab] : []), type: (id, data) => r.typed.push(data), setNote: (id, note) => r.notes.push(note),
       getLastInputAt: () => r.lastInputAt, hasDraft: () => r.draft === true
     },
-    liveSessions: async () => (r.live ? [r.live] : []), getContext: key => (key === `Claude:${r.tab.sessionId}` ? { cache: r.cache } : null),
+    // r.fresh: what a look made anew sees, where it differs from the one kept for a moment (host/shared-read.js).
+    liveSessions: async ({ fresh = false } = {}) => { r.asked.push(fresh); const l = fresh && r.fresh ? r.fresh : r.live; return l ? [l] : []; }, getContext: key => (key === `Claude:${r.tab.sessionId}` ? { cache: r.cache } : null),
     isBusy: () => r.busy, onChange: () => r.changes++, t: key => key, enterDelayMs: 1
   });
   r.warmFor = ms => { r.cache = { warm: true, expiresAt: clock + ms }; };
@@ -113,6 +115,59 @@ const SENT = ['keepWarm.prompt', '\r'];
     assert.deepEqual(x.typed, [], why);
     assert.equal(x.keep.isOn('t1'), true, why);
   }
+
+  // ---------- a turn that began a moment ago ----------
+  // The look kept for a moment still says idle; the one made anew, right before typing, says it works.
+  r = rig();
+  r.keep.set('t1', true);
+  r.warmFor(MINUTE);
+  r.fresh = { ...r.live, status: 'busy' };
+  await r.poll();
+  assert.deepEqual(r.typed, [], 'typed on a look made anew, not on the kept one');
+  assert.deepEqual(r.asked, [false, true]);
+  r.fresh = null;
+  await r.poll();
+  assert.deepEqual(r.typed, SENT);
+  // No new look while no message is due.
+  r = rig();
+  r.keep.set('t1', true);
+  r.warmFor(5 * MINUTE);
+  await r.poll();
+  assert.deepEqual(r.asked, [false]);
+
+  // ---------- a line someone else of AgentDeck's types onto (host/send-text.js) ----------
+  r = rig();
+  r.keep.set('t1', true);
+  r.warmFor(MINUTE);
+  typingInto.add('t1');
+  await r.poll();
+  assert.deepEqual(r.typed, [], 'between a sent text and its Enter');
+  typingInto.delete('t1');
+  // And the other way: a text is not sent onto the line while the message waits for its Enter.
+  const sender = createSendText({ terminals: { getTabs: () => [r.tab], type: (id, data) => r.typed.push(data) }, liveSessions: async () => [r.live] });
+  await r.keep.poll();
+  assert.equal(typingInto.has('t1'), true, 'the tab is taken until the Enter');
+  await assert.rejects(sender.typeLine('t1', 'hello'), /not ready/);
+  await tick();
+  assert.equal(typingInto.has('t1'), false);
+  assert.deepEqual(r.typed, SENT, 'nothing of the other text went in');
+  // A text of send-text.js takes the tab for its own Enter, and gives it back.
+  r = rig();
+  const sending = createSendText({ terminals: { getTabs: () => [r.tab], type: (id, data) => r.typed.push(data) }, liveSessions: async () => [r.live] }).typeLine('t1', 'hello');
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(typingInto.has('t1'), true);
+  await sending;
+  assert.equal(typingInto.has('t1'), false);
+  assert.deepEqual(r.typed, ['hello', '\r']);
+  // Switched off before the Enter: the tab is given back.
+  r = rig();
+  r.keep.set('t1', true);
+  r.warmFor(MINUTE);
+  await r.keep.poll();
+  r.keep.set('t1', false);
+  assert.equal(typingInto.has('t1'), false);
+  await tick();
+  assert.deepEqual(r.typed, ['keepWarm.prompt']);
 
   // ---------- typed into between the message and its Enter ----------
   r = rig();

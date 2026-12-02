@@ -8,9 +8,11 @@
 // `cache.expiresAt`), never a guess: a session that reports none is left alone, and so is one whose cache is already
 // cold (a message then would write the whole context anew, the opposite of what this is for) - until the user's next
 // turn warms it. The line must be the agent's and free: idle, nothing typed since the last turn ended, nothing of the
-// user's left on it unsent (terminals.hasDraft), and no autopilot run under way.
+// user's left on it unsent (terminals.hasDraft), no autopilot run under way and nobody else of AgentDeck's typing
+// there (host/send-text.js typingInto). What the session is doing is asked anew right before the message is typed.
 const { liveStatus } = require("./shared/live-status");
 const { HostError } = require("./host/errors");
+const { typingInto } = require("./host/send-text");
 
 const POLL_MS = 5000;
 // The message goes this long before the cache would expire, and not at all once less than MIN_LEFT_MS is left.
@@ -32,7 +34,10 @@ function createKeepWarm({ terminals, liveSessions, getContext, isBusy = () => fa
 
   function endPing(tabId, k) {
     if (!k.ping) return;
-    clearTimeout(k.ping.enterTimer);
+    if (k.ping.enterTimer) {
+      clearTimeout(k.ping.enterTimer);
+      typingInto.delete(tabId);
+    }
     k.ping = null;
     terminals.setNote(tabId, "");
   }
@@ -44,19 +49,29 @@ function createKeepWarm({ terminals, liveSessions, getContext, isBusy = () => fa
     onChange();
   }
   // The message goes in first and Enter a moment later. Anything typed in between makes the line the user's: it is
-  // not sent.
+  // not sent. The tab is taken meanwhile (typingInto), so nothing else of AgentDeck's types in between.
   function sendPing(tabId, k) {
     const ping = { sentAt: Date.now(), warmUntil: k.warmUntil, enterTimer: null };
     k.ping = ping;
+    typingInto.add(tabId);
     terminals.setNote(tabId, t("keepWarm.note"));
     terminals.type(tabId, t("keepWarm.prompt"));
     ping.enterTimer = setTimeout(() => {
       ping.enterTimer = null;
+      typingInto.delete(tabId);
       if (kept.get(tabId) === k && k.ping === ping && terminals.getLastInputAt(tabId) <= ping.sentAt) {
         terminals.type(tabId, "\r");
       }
     }, enterDelayMs);
   }
+  // Only "idle": text typed while it waits on the user would answer its question. And never onto a line that may
+  // hold something of the user's (typed since the turn ended, or typed while the agent worked and left unsent), or
+  // that someone else of AgentDeck's types onto.
+  function isLineFree(tab, l) {
+    return Boolean(l) && liveStatus(l) === "idle" && terminals.getLastInputAt(tab.id) < l.statusAt && !terminals.hasDraft(tab.id)
+      && !isBusy(tab.id) && !typingInto.has(tab.id);
+  }
+  // -> whether a message is due and the line looked free: poll() then looks again, anew, and types.
   function updateTab(tab, l, k) {
     const now = Date.now();
     // Another session in the tab (/clear): what the earlier one reported says nothing of this one.
@@ -71,17 +86,14 @@ function createKeepWarm({ terminals, liveSessions, getContext, isBusy = () => fa
     if (k.ping) {
       if (typedAt > k.ping.sentAt || k.warmUntil > k.ping.warmUntil) endPing(tab.id, k);
       else if (now - k.ping.sentAt > PING_TIMEOUT_MS) drop(tab.id);
-      return;
+      return false;
     }
     if (now - Math.max(k.onAt, typedAt) > MAX_QUIET_MS) {
       drop(tab.id);
-      return;
+      return false;
     }
     const left = k.warmUntil - now;
-    if (left > LEAD_MS || left < MIN_LEFT_MS) return;
-    // Only "idle": text typed while it waits on the user would answer its question. And never onto a line that may
-    // hold something of the user's: typed since the turn ended, or typed while the agent worked and left unsent.
-    if (l && liveStatus(l) === "idle" && typedAt < l.statusAt && !terminals.hasDraft(tab.id) && !isBusy(tab.id)) sendPing(tab.id, k);
+    return left <= LEAD_MS && left >= MIN_LEFT_MS && isLineFree(tab, l);
   }
   async function poll() {
     if (!kept.size) return;
@@ -91,10 +103,17 @@ function createKeepWarm({ terminals, liveSessions, getContext, isBusy = () => fa
       if (!tab || tab.exited || !tab.sessionId) drop(id);
     }
     if (!kept.size) return;
-    const live = new Map((await liveSessions()).map(l => [`${l.agent}:${l.id}`, l]));
-    for (const [id, k] of [...kept]) {
-      const tab = tabs.get(id);
-      updateTab(tab, live.get(`${tab.agent}:${tab.sessionId}`), k);
+    const key = tab => `${tab.agent}:${tab.sessionId}`;
+    const byKey = list => new Map(list.map(l => [`${l.agent}:${l.id}`, l]));
+    const live = byKey(await liveSessions());
+    const due = [...kept].filter(([id, k]) => updateTab(tabs.get(id), live.get(key(tabs.get(id))), k));
+    if (!due.length) return;
+    // That answer may be a second old (host/shared-read.js) and a turn may have begun since: asked anew, as by
+    // everyone who types on the answer (host/send-text.js). The tab is looked at again too - time has passed.
+    const fresh = byKey(await liveSessions({ fresh: true }));
+    for (const [id, k] of due) {
+      const tab = terminals.getTabs().find(x => x.id === id);
+      if (tab && !tab.exited && kept.get(id) === k && !k.ping && tab.sessionId === k.sessionId && isLineFree(tab, fresh.get(key(tab)))) sendPing(id, k);
     }
   }
   // Only a running Claude session in a tab of this computer. A Windows tab started by a version that did not mark
