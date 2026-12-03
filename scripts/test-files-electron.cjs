@@ -422,6 +422,8 @@ async function main() {
   const lines = ["shop-api shell ready", "The pictures are in shots/qa/:", "- h-proof.png", "- h-gone.png", "", `The change is not committed yet, in ${hWorktree}, and the server runs.`];
   fs.writeFileSync(idle, `console.log(${JSON.stringify(lines.join("\n"))}); setInterval(() => {}, 1e9);\n`);
   write(path.join(hWorktree, "shots", "qa", "h-proof.png"), png(7, 3));
+  write(path.join(hWorktree, "shots", "wide", "h-wide.png"), png(5, 2));
+  write(path.join(hWorktree, "shots", "one", "h-one.png"), png(4, 2));
   const idleCmd = [process.execPath, idle];
   const tH = await host.terminals.open({ cwd: hProject, commandLine: idleCmd.map(x => `"${x}"`).join(" "), argv: idleCmd, title: "shop-api shell", owner: "", env: process.env });
   stops.push(async () => { for (const x of host.terminals.getTabs()) try { await host.terminals.close(x.id); } catch {} });
@@ -507,7 +509,25 @@ async function main() {
   const gone = await u.t("term.imageMissing", { name: "h-gone.png", computer: "H-FILES" });
   await until(async () => (await app.ev(`document.getElementById("toasts").innerText`)).includes(gone), "a picture that is not there is said so, with the computer's name");
   assert.equal(await app.ev(`Boolean(document.querySelector("#filesPreview")?.open)`), false, "and nothing opens");
-  say(`a picture's path in H's terminal: a click shows it from H (${shotPicture}), zoomed with Ctrl + = / - / 0 and a double click, copied with Ctrl+C and the button; one that is not there is said so`);
+  // A program that paints the whole screen (Claude Code's full-screen view) writes new text over a row the terminal
+  // had wrapped, and the row keeps that mark: the folder's line above is still another line, and it is read. And a
+  // folder named in the picture's own line is read too.
+  const marked = await app.ev(`(async () => { const t = termViews.get(${J(tH)}).term;
+    await new Promise(done => t.write("\\r\\n" + "x".repeat(t.cols) + "tail\\x1b[A\\r" + "They are in shots/wide/:".padEnd(t.cols) + "\\x1b[B\\r- h-wide.png\\r\\nOne more in shots/one/: h-one.png\\r\\n", done));
+    const buf = t.buffer.active;
+    for (let r = 0; r < buf.length; r++) if (buf.getLine(r).translateToString(true) === "- h-wide.png") return buf.getLine(r).isWrapped;
+    return null; })()`);
+  assert.equal(marked, true, "the row of the picture's name is still marked as wrapped, with other text above it now");
+  const opened = async (text, word, file, w) => {
+    await clickText(tH, text, word);
+    const got = await until(() => app.ev(`(() => { const d = document.querySelector("#filesPreview"), img = d?.querySelector(".fpv-body.image img"); return d?.open && img?.naturalWidth ? { path: d.querySelector(".fpv-path").textContent, w: img.naturalWidth } : null; })()`), `${file} opens`, 20000, 100);
+    assert.deepEqual({ path: normPath(got.path), w: got.w }, { path: normPath(path.join(hWorktree, file)), w });
+    await u.keys("", "Escape");
+    await until(async () => !(await app.ev(`document.querySelector("#filesPreview")?.open`)), "Escape closes it");
+  };
+  await opened("- h-wide.png", "h-wide", path.join("shots", "wide", "h-wide.png"), 5);
+  await opened("One more in shots/one/: h-one.png", "h-one", path.join("shots", "one", "h-one.png"), 4);
+  say(`a picture's path in H's terminal: a click shows it from H (${shotPicture}), zoomed with Ctrl + = / - / 0 and a double click, copied with Ctrl+C and the button; one that is not there is said so; found too under a row still marked as wrapped, and with its folder in its own line`);
 
   // ---------- 2. the dialog: which computer is which ----------
   await u.click(filesBtn(tH), "the Files button");
