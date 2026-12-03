@@ -21,7 +21,8 @@ function createAutopilot({ terminals, liveSessions, getContext, getPrefs, isHeld
   let timer = null, polling = false;
 
   // The command goes in first and Enter a moment later. Anything typed in between makes the line the user's: it is not
-  // sent, and the run ends on the next poll.
+  // sent, and the run ends on the next poll. A command left there without its Enter is a draft on the line
+  // (host/typed.js setDraft): nothing more is typed onto it by itself (keep-warm.js).
   function sendStep(tabId, run) {
     run.sentAt = Date.now();
     run.started = false;
@@ -31,11 +32,18 @@ function createAutopilot({ terminals, liveSessions, getContext, getPrefs, isHeld
       run.enterTimer = null;
       if (runs.get(tabId) === run && getPrefs().autoCompact && terminals.getLastInputAt(tabId) <= run.sentAt) {
         terminals.type(tabId, "\r");
+      } else {
+        terminals.setDraft(tabId);
       }
     }, ENTER_DELAY_MS);
   }
   function stopRun(tabId) {
-    clearTimeout(runs.get(tabId)?.enterTimer);
+    const run = runs.get(tabId);
+    // Stopped between a command and its Enter: the command stays on the line.
+    if (run?.enterTimer) {
+      clearTimeout(run.enterTimer);
+      terminals.setDraft(tabId);
+    }
     runs.delete(tabId);
     terminals.setNote(tabId, "");
   }
@@ -119,6 +127,7 @@ function createAutopilot({ terminals, liveSessions, getContext, getPrefs, isHeld
   }
 
   return {
+    poll,
     // A run of this types into the tab: nobody else does meanwhile (keep-warm.js).
     isRunning: tabId => runs.has(tabId),
     start() {

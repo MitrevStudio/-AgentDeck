@@ -61,7 +61,7 @@ function broadcast(channel, payload) {
 }
 // Where each terminal is on screen (workspace.js): spaces (projects), their tabs, and the panes a tab is split into.
 // The window gets the layout and the terminals' list together, as one picture.
-const { createWorkspace, getPanes } = require("./workspace");
+const { createWorkspace, getPanes, getPaned } = require("./workspace");
 const desk = require("./desktop-terminals");
 const { isReport } = require("./host/viewers");
 // The terminals belong to the computer they run on (docs/SHARED-SESSIONS.md): the window views those it has a pane of
@@ -136,12 +136,15 @@ function prunePanes() {
 // The layout changed: the window views this computer's terminals it now has a pane of (and no other), and a pane shown
 // again catches up. A terminal whose pane left the layout has no view in the window any more (workspace-ui.js
 // renderWorkspace disposes it): what the window got of it is forgotten, and a pane shown again later attaches anew,
-// with the whole scrollback - no gap to fill then.
+// with the whole scrollback - no gap to fill then. Nor is its cache kept warm any longer (keep-warm.js keepOnly): the
+// pane's button was all that showed it. A pane that only moved, or sits in a tab that is not the shown one, is still
+// in the layout.
 function panesChanged(snap) {
-  const next = new Set(Object.values(snap.tabs).flatMap(tab => getPanes(tab.root)));
+  const next = getPaned(snap);
   const added = [...next].filter(id => !panedIds.has(id));
   for (const id of panedIds) if (!next.has(id)) sentEnd.delete(id);
   panedIds = next;
+  keepWarm.keepOnly(next);
   syncLocalViewers();
   added.forEach(shownAgain);
 }
@@ -1758,8 +1761,13 @@ function registerIpc() {
   });
   // Stop: the terminal ends on its computer, for every device (asked first in the window).
   handle("terminal:stop", id => stopTerm(text(id, 64)));
-  // "Keep the cache warm" of a pane, on or off: a Claude session in a terminal of this computer (keep-warm.js).
-  handle("terminal:keep-warm", (id, on) => keepWarm.set(text(id, 64), on === true));
+  // "Keep the cache warm" of a pane, on or off: a Claude session in a terminal of this computer (keep-warm.js). Not
+  // switched on for a terminal whose pane went meanwhile: nothing would show it.
+  handle("terminal:keep-warm", (id, on) => {
+    const term = text(id, 64);
+    if (on === true && !panedIds.has(term)) throw new HostError("invalidData");
+    return keepWarm.set(term, on === true);
+  });
   // A link clicked in a terminal.
   handle("link:open", url => openLink(text(url, 8192)));
   // The "Ports" menu of a pane (listPorts, portAddress above). The list is read when the menu opens, never on a timer.

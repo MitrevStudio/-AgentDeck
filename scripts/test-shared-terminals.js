@@ -296,6 +296,32 @@ async function scenario(backend) {
   assert.equal(shell.ownerName, `D2-${backend}`);
   assert.deepEqual(shell.viewers, [], "opening does not attach");
 
+  // ---- what a peer's input says of the line (host/typed.js), through this backend's input() ----
+  // The wheel and a click are a person's act, but not typing; text is a draft, which an Enter alone does not end -
+  // it is only remembered, for whoever sees the session's turns to settle; Ctrl+C alone ends it.
+  const typedInto = () => [terminals.getLastInputAt(shell.id) > 0, terminals.getTypedAt(shell.id) > 0, terminals.hasDraft(shell.id), terminals.getEnterAt(shell.id) > 0];
+  const typesIn = data => d2b.sendBinary(selfH.id, frames.encodeInput(shell.id, data));
+  assert.deepEqual(typedInto(), [false, false, false, false]);
+  typesIn("\x1b[<64;3;2M\x1b[<0;3;2M\x1b[<0;3;2m");
+  await waitFor(() => terminals.getLastInputAt(shell.id) > 0, "the mouse counts as an act");
+  assert.deepEqual(typedInto(), [true, false, false, false], "the mouse is not typing");
+  typesIn("\x1b");
+  await waitFor(() => terminals.getTypedAt(shell.id) > 0, "a key is typing");
+  assert.deepEqual(typedInto(), [true, true, false, false], "Esc alone makes no draft");
+  typesIn("abc");
+  await waitFor(() => terminals.hasDraft(shell.id), "text is a draft");
+  typesIn("\r");
+  await waitFor(() => terminals.getEnterAt(shell.id) > 0, "the Enter is remembered");
+  assert.deepEqual(typedInto(), [true, true, true, true], "an Enter alone does not end the draft");
+  terminals.settleEnter(shell.id, terminals.getEnterAt(shell.id) + 1, true);
+  assert.deepEqual(typedInto(), [true, true, true, true], "another Enter's verdict is not this one's");
+  terminals.settleEnter(shell.id, terminals.getEnterAt(shell.id), true);
+  assert.deepEqual(typedInto(), [true, true, false, false], "a turn began after it: the line is empty");
+  terminals.setDraft(shell.id);
+  assert.equal(terminals.hasDraft(shell.id), true, "a text AgentDeck left without its Enter");
+  typesIn("\x03");
+  await waitFor(() => !terminals.hasDraft(shell.id), "Ctrl+C empties the line");
+
   terminals.stopAll();
   d2b.stop(); d1.stop(); p.stop(); x.stop(); h.stop();
   await require("../src/shared/atomic-file").flush?.();

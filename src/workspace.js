@@ -19,6 +19,8 @@ function getPanes(node, out = []) {
   return out;
 }
 const hasTerm = (node, term) => getPanes(node).includes(term);
+// The terminals with a pane in a layout (a snapshot), in whichever tab - shown now or not.
+const getPaned = snap => new Set(Object.values(snap.tabs).flatMap(tab => getPanes(tab.root)));
 const clampRatio = r => Math.min(MAX_RATIO, Math.max(MIN_RATIO, Number(r) || 0.5));
 
 // The tree with the pane of `term` replaced by what make(pane) returns (null removes the pane: its sibling takes the
@@ -325,4 +327,4 @@ function createWorkspace({ onChange = () => {} } = {}) {
   };
 }
 
-module.exports = { createWorkspace, getPanes, getRects, findNeighbour };
+module.exports = { createWorkspace, getPanes, getPaned, getRects, findNeighbour };

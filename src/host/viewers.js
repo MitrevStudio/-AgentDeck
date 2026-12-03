@@ -204,4 +204,24 @@ const REPORT = "(?:\\x1b\\[(?!1;(?:[2-9]|1[0-6])R)\\d+;\\d+R|\\x1b\\[\\?\\d+;\\d
 const REPORTS = new RegExp(`^${REPORT}+$`);
 const isReport = data => typeof data === "string" && data.length > 0 && data.length <= 4096 && REPORTS.test(data);
 
-module.exports = { createViewers, isReport, MAX_VIEWERS, HOLD_MS };
+// Input that is only mouse reports - a click, a drag, the wheel, sent by xterm.js while the program has mouse
+// reporting on (the agents do). A person's act (not an answer above: it still makes its viewer the driver and counts
+// in lastInputAt), but nothing of it lands on the program's prompt line, so it is not typing for those who ask what
+// the line holds (typed.js). One or more in a row:
+//   CSI < b;x;y M, CSI < b;x;y m   SGR (DECSET 1006), press or move and release
+//   CSI b;x;y M                    urxvt (DECSET 1015) - no key ends in M
+//   CSI M b x y                    the first encoding: three characters, each 32 or more
+// Read one report after another from where the last one ended: the time grows with the length and no faster.
+const MOUSE = /\x1b\[(?:<\d+;\d+;\d+[Mm]|\d+;\d+;\d+M|M[^\x00-\x1f]{3})/y;
+function isMouseReport(data) {
+  if (typeof data !== "string" || !data.length || data.length > 4096) return false;
+  let at = 0;
+  while (at < data.length) {
+    MOUSE.lastIndex = at;
+    if (!MOUSE.test(data)) return false;
+    at = MOUSE.lastIndex;
+  }
+  return true;
+}
+
+module.exports = { createViewers, isReport, isMouseReport, MAX_VIEWERS, HOLD_MS };

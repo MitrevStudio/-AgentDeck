@@ -15,6 +15,7 @@ const path = require("node:path");
 const { execFile } = require("node:child_process");
 const { StringDecoder } = require("node:string_decoder");
 const atomicFile = require("../shared/atomic-file");
+const { createTyped } = require("./typed");
 
 const BRIDGE_SOURCE = path.join(__dirname, "..", "..", "native", "DockPty.cs");
 const CSC = path.join(process.env.WINDIR || "C:\\Windows", "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe");
@@ -350,7 +351,7 @@ function createTerminals({ userDataDir, onData, onExit, onChange, onResize = () 
         agent: str(meta.agent), sessionId: str(meta.sessionId), agentOnly: meta.agentOnly === true, codexLog: str(meta.codexLog), owner: str(meta.owner), createdAt
       });
       // What was typed into it before this start is not known: its line may hold something unsent (hasDraft), until
-      // an Enter of the user's is seen.
+      // the user empties it, or a turn is seen to begin after an Enter of theirs (typed.js).
       terminal.draft = true;
       terminals.set(entry.id, terminal);
       try {
@@ -399,22 +400,14 @@ function createTerminals({ userDataDir, onData, onExit, onChange, onResize = () 
       write(terminal, FRAME_INPUT, Buffer.from(data, "utf8"));
     }
   }
+  // What the user's typing leaves on the program's line (typed.js): getLastInputAt (any act, the mouse too),
+  // getTypedAt (typing only), hasDraft (the line may hold something unsent - typed while the agent still worked as
+  // well, or left there by AgentDeck without its Enter: setDraft; keep-warm.js types nothing onto such a line),
+  // getEnterAt and settleEnter (the Enter that may have sent the draft, until a turn is seen to follow it or not).
+  const { note: noteTyped, ...typed } = createTyped(id => terminals.get(id));
   function input(id, data) {
-    const terminal = terminals.get(id);
-    if (terminal) {
-      terminal.lastInputAt = Date.now();
-      terminal.draft = data !== "\r";
-    }
+    noteTyped(id, data);
     type(id, data);
-  }
-  function getLastInputAt(id) {
-    return terminals.get(id)?.lastInputAt || 0;
-  }
-  // Whether the user's last typing was anything but a lone Enter: something of theirs may sit on the line unsent,
-  // also when it was typed while the agent still worked (keep-warm.js types nothing onto such a line). So may the
-  // line of a terminal that ran before this start (restore).
-  function hasDraft(id) {
-    return terminals.get(id)?.draft === true;
   }
   // A short status beside the tab's title ("Compacting…"); "" clears it.
   function setNote(id, note) {
@@ -509,7 +502,7 @@ function createTerminals({ userDataDir, onData, onExit, onChange, onResize = () 
   const countRunning = () => [...terminals.values()].filter(x => x.exitCode === null).length + others.size;
 
   return {
-    open, restore, forgetEntry, input, type, getLastInputAt, hasDraft, setNote, resize, size, attach, close, stopAll, detachAll, link, getTabs,
+    open, restore, forgetEntry, input, type, ...typed, setNote, resize, size, attach, close, stopAll, detachAll, link, getTabs,
     getUnlinkedTabs, countRunning
   };
 }

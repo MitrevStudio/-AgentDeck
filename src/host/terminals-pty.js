@@ -13,6 +13,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const atomicFile = require("../shared/atomic-file");
+const { createTyped } = require("./typed");
 
 const SCROLLBACK_CHARS = 512 * 1024;
 const DEFAULT_COLS = 120, DEFAULT_ROWS = 32, MAX_SIZE = 1000;
@@ -125,17 +126,13 @@ function createTerminals({ userDataDir = "", onData, onExit, onChange, onResize 
     const terminal = terminals.get(id);
     if (terminal && typeof data === "string" && terminal.exitCode === null) terminal.proc.write(data);
   }
+  // As terminals.js: what the user's typing leaves on the program's line (typed.js) - getLastInputAt, getTypedAt,
+  // hasDraft, getEnterAt, settleEnter, setDraft.
+  const { note: noteTyped, ...typed } = createTyped(id => terminals.get(id));
   function input(id, data) {
-    const terminal = terminals.get(id);
-    if (terminal) {
-      terminal.lastInputAt = Date.now();
-      terminal.draft = data !== "\r";
-    }
+    noteTyped(id, data);
     type(id, data);
   }
-  const getLastInputAt = id => terminals.get(id)?.lastInputAt || 0;
-  // As terminals.js: the user's last typing was anything but a lone Enter.
-  const hasDraft = id => terminals.get(id)?.draft === true;
   function setNote(id, note) {
     const terminal = terminals.get(id);
     if (terminal && terminal.note !== note) {
@@ -195,7 +192,7 @@ function createTerminals({ userDataDir = "", onData, onExit, onChange, onResize 
   const getUnlinkedTabs = () => [...terminals.values()].filter(x => !x.sessionId && x.exitCode === null).map(x => ({ id: x.id, pid: x.pid }));
   const countRunning = () => [...terminals.values()].filter(x => x.exitCode === null).length;
 
-  return { open, restore, forgetEntry, input, type, getLastInputAt, hasDraft, setNote, resize, size, attach, close, stopAll, detachAll, link, getTabs, getUnlinkedTabs, countRunning };
+  return { open, restore, forgetEntry, input, type, ...typed, setNote, resize, size, attach, close, stopAll, detachAll, link, getTabs, getUnlinkedTabs, countRunning };
 }
 
 module.exports = { createTerminals };
