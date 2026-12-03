@@ -150,17 +150,25 @@ const IMAGE_NEAR = { above: 40, below: 15 };
 // Paths that are certainly not there; any other answer (offline, a computer without "Files") is said as it is.
 const IMAGE_ABSENT = new Set(["fileMissing", "notFile", "notFolder", "folderNotAbsolute", "invalidData", "networkPath", "fileDenied"]);
 let termImageAsk = 0;                     // the picture asked for last: an answer to an earlier click shows nothing
-// The line the buffer's row `row` (from 0) is part of: its text, and for each character the row and the columns of
-// its cell (a wide character takes two, so the text's offsets are not columns).
-// Whether the buffer's row goes on from the one above: the terminal wrapped it, and the row above is written to its
-// last column. The mark alone is not enough: a program that paints the whole screen (Claude Code's full-screen view)
-// writes new text over a row and leaves the mark of what was wrapped there before.
+// Whether the buffer's row goes on from the one above: it has the terminal's mark of a wrapped row, and the last cell
+// of the row above holds something. The mark alone is not enough: a program that paints the whole screen (Claude
+// Code's full-screen view) writes new text over a row and leaves the mark of what was wrapped there before. A row the
+// terminal really wrapped is full to its last column, and a row painted anew ends in cells that were erased or never
+// written, so the test is that cell's code: none for an erased or untouched cell, while a blank that was written has
+// one, as any character - a wrapped path with a blank at the row's end stays one line. A real wrap leaves that cell
+// empty in one case only: a wide character that did not fit went to the next row whole, which is then seen by the
+// row beginning with a wide character after a written cell.
+// The limit: a painted row that is written to its last column (a frame, text padded with written blanks) still joins
+// the marked row under it. A folder it names is then found as one of the picture's own line.
 function isTermRowJoined(buf, row) {
   const line = buf.getLine(row), above = row > 0 ? buf.getLine(row - 1) : null;
   if (!line?.isWrapped || !above) return false;
-  const end = above.getCell(above.length - 1);
-  return Boolean(end && (!end.getWidth() || end.getChars().trim()));   // no width: the second half of a wide character
+  // No width: the second half of a wide character, which has no code of its own.
+  const written = x => { const cell = above.getCell(x); return Boolean(cell && (!cell.getWidth() || cell.getCode())); };
+  return written(above.length - 1) || (line.getCell(0)?.getWidth() === 2 && written(above.length - 2));
 }
+// The line the buffer's row `row` (from 0) is part of: its text, and for each character the row and the columns of
+// its cell (a wide character takes two, so the text's offsets are not columns).
 function readTermLine(term, row) {
   const buf = term.buffer.active;
   let first = row, last = row;
@@ -207,10 +215,11 @@ function watchImagePaths(term, id) {
           text: found.path,
           range: { start: { x: a.x, y: a.y }, end: { x: b.end, y: b.y } },
           // A plain click, not the end of a selection that began and ended on the path (it is copied, as any).
-          // The line's own other words come first: the folder is often named in it ("in shots/qa/: a.png, b.png").
+          // The line's own other words go apart from the lines around: the folder is often named in it ("in
+          // shots/qa/: a.png, b.png"), so they are read first, but not instead of the others (imageCandidates).
           activate: e => {
             if (e.button !== 0 || term.hasSelection()) return;
-            openTermImage(id, found.path, [`${line.text.slice(0, found.start)} ${line.text.slice(found.end)}`, ...readTermNear(term, line.first, line.last)]);
+            openTermImage(id, found.path, readTermNear(term, line.first, line.last), `${line.text.slice(0, found.start)} ${line.text.slice(found.end)}`);
           }
         } : null;
       }).filter(Boolean);
@@ -225,13 +234,13 @@ const isTermImageAway = id => {
   const host = termViews.get(id)?.host;
   return !host?.isConnected || !host.offsetWidth || filesShown() || Boolean(document.querySelector("dialog[open]"));
 };
-async function openTermImage(id, file, near) {
+async function openTermImage(id, file, near, own = "") {
   const x = getTerminal(id);
   if (!x || !isImagePath(file)) return;
   const node = x.node || "", computer = node ? nodeNameOf(node) : t("term.thisComputer"), ask = ++termImageAsk;
   // One after another, the likeliest first, and none after the one that is a file: a question about a drive that is
   // gone is answered late, and the picture does not wait for it.
-  for (const path of imageCandidates(file, x.cwd || "", near)) {
+  for (const path of imageCandidates(file, x.cwd || "", near, own)) {
     const r = await window.files.call(node, "stat", { path });
     if (ask !== termImageAsk || isTermImageAway(id)) return;
     // The path that was asked about, never one the answer names: only a picture is read, whatever that computer says.

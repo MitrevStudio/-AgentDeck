@@ -424,6 +424,10 @@ async function main() {
   write(path.join(hWorktree, "shots", "qa", "h-proof.png"), png(7, 3));
   write(path.join(hWorktree, "shots", "wide", "h-wide.png"), png(5, 2));
   write(path.join(hWorktree, "shots", "one", "h-one.png"), png(4, 2));
+  // Two of one name: which is shown says which folder was tried first.
+  write(path.join(hWorktree, "shots", "old", "h-keep.png"), png(3, 2));
+  write(path.join(hWorktree, "shots", "keep", "h-keep.png"), png(6, 2));
+  write(path.join(hWorktree, "my shots", "h two.png"), png(8, 2));
   const idleCmd = [process.execPath, idle];
   const tH = await host.terminals.open({ cwd: hProject, commandLine: idleCmd.map(x => `"${x}"`).join(" "), argv: idleCmd, title: "shop-api shell", owner: "", env: process.env });
   stops.push(async () => { for (const x of host.terminals.getTabs()) try { await host.terminals.close(x.id); } catch {} });
@@ -527,7 +531,27 @@ async function main() {
   };
   await opened("- h-wide.png", "h-wide", path.join("shots", "wide", "h-wide.png"), 5);
   await opened("One more in shots/one/: h-one.png", "h-one", path.join("shots", "one", "h-one.png"), 4);
-  say(`a picture's path in H's terminal: a click shows it from H (${shotPicture}), zoomed with Ctrl + = / - / 0 and a double click, copied with Ctrl+C and the button; one that is not there is said so; found too under a row still marked as wrapped, and with its folder in its own line`);
+  // Three rows painted over one wrapped line, each erased to its end: the two lower ones keep the mark, and are
+  // lines of their own all the same. The nearest line above the picture names its folder, so that folder is tried
+  // before the one the line further up names - as one line, they would be tried in the order they are written in.
+  const painted = await app.ev(`(async () => { const t = termViews.get(${J(tH)}).term, buf = t.buffer.active;
+    await new Promise(done => t.write("\\x1b[2J\\x1b[3J\\x1b[H" + ${J(`The worktree is ${hWorktree}`)} + "\\r\\n" + "x".repeat(t.cols * 2) + "tail\\x1b[2A\\rThe old ones stay in shots/old/.\\x1b[K\\x1b[B\\rThe new ones are in shots/keep/:\\x1b[K\\x1b[B\\r- h-keep.png\\x1b[K\\r\\n", done));
+    const rows = [];
+    for (let r = 0; r < buf.length; r++) { const text = buf.getLine(r).translateToString(true); if (/shots.(old|keep)|h-keep/.test(text)) rows.push([text, buf.getLine(r).isWrapped]); }
+    return rows; })()`);
+  assert.deepEqual(painted, [["The old ones stay in shots/old/.", false], ["The new ones are in shots/keep/:", true], ["- h-keep.png", true]], "the two lower rows are still marked as wrapped, under rows erased to their end");
+  await opened("- h-keep.png", "h-keep", path.join("shots", "keep", "h-keep.png"), 6);
+  // A path in quotes that the terminal itself wrapped right after one of its blanks: the row above ends in a blank
+  // that was written, and the two rows are one path.
+  const twoRows = await app.ev(`(async () => { const t = termViews.get(${J(tH)}).term, buf = t.buffer.active, text = ${J(`"${path.join(hWorktree, "my shots", "h two.png")}"`)};
+    const lead = (t.cols - 1 - text.indexOf(" shots") % t.cols + t.cols) % t.cols;
+    await new Promise(done => t.write((lead ? "y".repeat(lead - 1) + " " : "") + text + "\\r\\n", done));
+    for (let r = 1; r < buf.length; r++) { const tail = buf.getLine(r).translateToString(true); if (tail.startsWith("shots")) return { tail, wrapped: buf.getLine(r).isWrapped, end: buf.getLine(r - 1).getCell(t.cols - 1).getChars() }; }
+    return null; })()`);
+  const tail = `shots${path.sep}h two.png"`;
+  assert.deepEqual(twoRows, { tail, wrapped: true, end: " " }, "the path goes on in the next row, after a blank in the last column");
+  await opened(tail, "two", path.join("my shots", "h two.png"), 8);
+  say(`a picture's path in H's terminal: a click shows it from H (${shotPicture}), zoomed with Ctrl + = / - / 0 and a double click, copied with Ctrl+C and the button; one that is not there is said so; found too under a row still marked as wrapped - with other text above it, and with rows erased to their end above it - with its folder in its own line, and as one path when it wraps after a blank`);
 
   // ---------- 2. the dialog: which computer is which ----------
   await u.click(filesBtn(tH), "the Files button");

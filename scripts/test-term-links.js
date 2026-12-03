@@ -84,13 +84,33 @@ assert.deepEqual(imageCandidates('.\\shots\\a.png', '/home/u/app', ['see /srv/ou
 assert.equal(imageCandidates('a.png', 'D:\\w', Array.from({ length: 30 }, (_, i) => `D:\\f${i}\\ and sub${i}/x/`)).length, 8);
 assert.deepEqual(imageCandidates('a.png', '', []), []);
 assert.deepEqual(imageCandidates('a.png', 'D:\\w', ['D:\\w\\', 'D:\\w']), ['D:\\w\\a.png'], 'the same path is asked about once');
+// The picture's own line (without the picture) is given apart from the lines around: its folders are tried first.
+assert.deepEqual(imageCandidates('b.png', '/home/u/app', ['The old ones are in shots/old/.'], 'New in shots/qa/: a.png,  and c.png'),
+  ['/home/u/app/b.png', '/home/u/app/shots/qa/b.png', '/home/u/app/shots/old/b.png'], 'the folder of the own line comes before the ones around');
+// A line that names many files takes only a part of the places: the folder a line above names is still tried.
+const busy = 'changed src/a/x.js src/b/x.js src/c/x.js src/d/x.js src/e/x.js src/f/x.js and ';
+assert.deepEqual(imageCandidates('proof.png', '/home/u/app', ['The pictures are in shots/qa/:'], busy),
+  ['/home/u/app/proof.png', '/home/u/app/src/a/proof.png', '/home/u/app/src/b/proof.png', '/home/u/app/src/c/proof.png', '/home/u/app/shots/qa/proof.png'],
+  'the own line gives three folders, and the rest are the ones around');
+assert.deepEqual(imageCandidates('proof.png', '/home/u/app', ['see src/a/ and docs/img/', 'in "/srv/out"'], 'in src/a/x.js: '),
+  ['/home/u/app/proof.png', '/home/u/app/src/a/proof.png', '/home/u/app/docs/img/proof.png', '/srv/out/proof.png', '/srv/out/src/a/proof.png', '/srv/out/docs/img/proof.png'],
+  'a folder both name is tried once, in the place of the own line');
+const crowd = imageCandidates('a.png', '/w', Array.from({ length: 9 }, (_, i) => `near${i}/x/`), 'own0/x/ own1/x/ own2/x/ own3/x/ ');
+assert.deepEqual(crowd, ['/w/a.png', '/w/own0/x/a.png', '/w/own1/x/a.png', '/w/own2/x/a.png', '/w/near0/x/a.png', '/w/near1/x/a.png', '/w/near2/x/a.png'],
+  'never more folders than without an own line');
+// Without an own line - a caller that has only the lines around - they are read as ever: the first may fill every place.
+assert.deepEqual(imageCandidates('proof.png', '/home/u/app', [busy, 'The pictures are in shots/qa/:']),
+  ['/home/u/app/proof.png', ...['a', 'b', 'c', 'd', 'e', 'f'].map(x => `/home/u/app/src/${x}/proof.png`)]);
+assert.deepEqual(imageCandidates('proof.png', '/home/u/app', ['The pictures are in shots/qa/:'], ''), ['/home/u/app/proof.png', '/home/u/app/shots/qa/proof.png']);
+assert.deepEqual(findFolders([busy], 2), ['src/a', 'src/b'], 'as many folders as asked for');
+assert.deepEqual(findFolders(['"the files in src/a/ src/b/ and src/c/ are old" src/d/'], 2), ['src/a', 'src/b'], 'in a quoted sentence too');
 
 // The click itself (workspace-ui.js openTermImage, as shipped, with the page around it stood in for): the paths are
 // asked about one after another and no further than the first that is a file, the dialog is told that path, and an
 // answer that comes when the user is at other work opens nothing.
 const page = fs.readFileSync(path.join(__dirname, '../src/workspace-ui.js'), 'utf8');
 const part = (from, to) => { const a = page.indexOf(from), b = page.indexOf(to, a); assert.ok(a >= 0 && b > a, `workspace-ui.js has "${from}"`); return page.slice(a, b); };
-async function click({ answers, during = () => {} }) {
+async function click({ answers, during = () => {}, own }) {
   const seen = { asked: [], shown: [], failed: [], said: [] };
   const state = { files: false, dialog: false, width: 800 };
   const ctx = vm.createContext({
@@ -103,7 +123,7 @@ async function click({ answers, during = () => {} }) {
     previewFile: e => seen.shown.push(e), filesFailed: (pane, r) => seen.failed.push(r.error), toast: text => seen.said.push(text)
   });
   vm.runInContext(part('const IMAGE_ABSENT', '// The line the buffer') + part('const isTermImageAway', 'function createTermView'), ctx);
-  await vm.runInContext(`openTermImage('t1', 'login-attempts.jpg', ${JSON.stringify(near)})`, ctx);
+  await vm.runInContext(`openTermImage('t1', 'login-attempts.jpg', ${JSON.stringify(near)}${own === undefined ? '' : `, ${JSON.stringify(own)}`})`, ctx);
   return seen;
 }
 (async () => {
@@ -116,6 +136,9 @@ async function click({ answers, during = () => {} }) {
   assert.deepEqual([seen.asked.length, seen.shown, seen.failed, seen.said], [4, [], [], ['term.imageMissing login-attempts.jpg']], 'a folder of that name is no picture: all are asked, and it is said missing');
   seen = await click({ answers: { [second]: { error: 'offline' }, [third]: file } });
   assert.deepEqual([seen.asked, seen.shown, seen.failed, seen.said], [[first, second], [], ['offline'], []], 'a computer that does not answer is said so once, and not asked again');
+  // The words of the picture's own line reach the paths that are asked about, before the lines around.
+  seen = await click({ answers: {}, own: '- in shots/own/:  (new)' });
+  assert.deepEqual(seen.asked.slice(0, 3), [first, 'D:\\Work\\shop-ui\\shots\\own\\login-attempts.jpg', second], 'the folder of the own line is asked about before the ones around');
   // The user went on while the answer was on its way: to another tab, into "Files", into a dialog, to another picture.
   for (const [what, away] of [['the terminal is not shown', s => { s.width = 0; }], ['"Files" is open', s => { s.files = true; }], ['a dialog is open', s => { s.dialog = true; }],
     ['its pane is gone', (s, ctx) => { ctx.termViews.clear(); }], ['another picture was clicked', (s, ctx) => { vm.runInContext('termImageAsk++', ctx); }]]) {

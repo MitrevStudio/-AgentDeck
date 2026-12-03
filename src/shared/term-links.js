@@ -19,7 +19,11 @@ const TERM_PATH_MAX = 1024;  // a longer word is no path, whatever it ends with
 // A word of a line, or what stands in quotes: a folder's path with blanks in it is written so ("D:\My Projects\app").
 const TERM_PATH_WORD = /"([^"]+)"|'([^']+)'|[^\s"'`<>|*?()[\]{},;]+/g;
 const TERM_CANDIDATES = 8;   // whole paths asked about for one click
-const TERM_FOLDERS = 6;      // folders taken from the lines around
+const TERM_FOLDERS = 6;      // folders taken from the picture's own line and the lines around
+// Of those, the most the picture's own line gives. It is read first, and a line that names many files ("changed
+// src/a/x.js, src/b/y.js, ... and proof.png") would else take every place: the folder that a line above names for the
+// picture would not be tried at all.
+const TERM_OWN_FOLDERS = 3;
 
 const isImagePath = p => new RegExp(String.raw`\.(?:${TERM_IMAGE_EXT})$`, "i").test(p);
 // A whole path: a drive's (D:\x, D:/x), a root's (/x) or the home's (~, ~/x).
@@ -93,15 +97,16 @@ function findImagePaths(text) {
 
 // The folders the lines name, in the lines' order (give them the nearest line first): whole paths, and ones that
 // read as a folder of the project (".ai/shots/", "docs/img/a.png" -> its folder). A word such as "and/or" is none.
-function findFolders(lines) {
+// most: how many are taken.
+function findFolders(lines, most = TERM_FOLDERS) {
   const out = [];
   for (const line of lines) {
     for (const m of String(line).matchAll(TERM_PATH_WORD)) {
-      if (out.length >= TERM_FOLDERS) return out;
+      if (out.length >= most) return out;
       // In quotes: one path when it reads as one (whole, or from "." on), else the words of a sentence, as any others.
       const quoted = m[1] ?? m[2];
       if (quoted !== undefined && !(quoted.length <= 260 && (isWholePath(quoted) || /^\.{1,2}[\\/]/.test(quoted)))) {
-        for (const f of findFolders([quoted])) if (out.length < TERM_FOLDERS && !out.includes(f)) out.push(f);
+        for (const f of findFolders([quoted], most)) if (out.length < most && !out.includes(f)) out.push(f);
         continue;
       }
       let p = (quoted ?? m[0]).replace(/^@/, "").replace(/[:.!]+$/, "");
@@ -118,12 +123,15 @@ function findFolders(lines) {
 }
 
 // -> the whole paths `path` may mean on a computer whose terminal started in `cwd`, the likeliest first. near: the
-// lines around the path, the nearest first.
-function imageCandidates(path, cwd, near = []) {
+// lines around the path, the nearest first. own: the path's own line without the path, when the caller has it - its
+// folders come before those of the lines around ("in shots/qa/: a.png, b.png"), and are only a part of them all.
+function imageCandidates(path, cwd, near = [], own = "") {
   if (isWholePath(path)) return [path];
   const sep = /^[A-Za-z]:/.test(cwd) || cwd.includes("\\") ? "\\" : "/";
   const join = (base, rel) => `${base.replace(/[\\/]+$/, "")}${sep}${rel.replace(/^(?:\.[\\/])+/, "").replace(/^[\\/]+/, "").replace(/[\\/]/g, sep)}`;
-  const folders = findFolders(near), whole = folders.filter(isWholePath), inside = folders.filter(f => !isWholePath(f));
+  const mine = own ? findFolders([own], TERM_OWN_FOLDERS) : [];
+  const folders = [...mine, ...findFolders(near).filter(f => !mine.includes(f))].slice(0, TERM_FOLDERS);
+  const whole = folders.filter(isWholePath), inside = folders.filter(f => !isWholePath(f));
   const out = [];
   const add = p => { if (out.length < TERM_CANDIDATES && !out.includes(p)) out.push(p); };
   if (cwd) add(join(cwd, path));
