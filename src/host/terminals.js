@@ -349,6 +349,9 @@ function createTerminals({ userDataDir, onData, onExit, onChange, onResize = () 
         id: entry.id, pid: entry.pid, token: entry.token, cwd: meta.cwd, title: str(meta.title) || path.basename(meta.cwd),
         agent: str(meta.agent), sessionId: str(meta.sessionId), agentOnly: meta.agentOnly === true, codexLog: str(meta.codexLog), owner: str(meta.owner), createdAt
       });
+      // What was typed into it before this start is not known: its line may hold something unsent (hasDraft), until
+      // an Enter of the user's is seen.
+      terminal.draft = true;
       terminals.set(entry.id, terminal);
       try {
         await attachPipe(terminal, 0);
@@ -400,11 +403,18 @@ function createTerminals({ userDataDir, onData, onExit, onChange, onResize = () 
     const terminal = terminals.get(id);
     if (terminal) {
       terminal.lastInputAt = Date.now();
+      terminal.draft = data !== "\r";
     }
     type(id, data);
   }
   function getLastInputAt(id) {
     return terminals.get(id)?.lastInputAt || 0;
+  }
+  // Whether the user's last typing was anything but a lone Enter: something of theirs may sit on the line unsent,
+  // also when it was typed while the agent still worked (keep-warm.js types nothing onto such a line). So may the
+  // line of a terminal that ran before this start (restore).
+  function hasDraft(id) {
+    return terminals.get(id)?.draft === true;
   }
   // A short status beside the tab's title ("Compacting…"); "" clears it.
   function setNote(id, note) {
@@ -499,7 +509,7 @@ function createTerminals({ userDataDir, onData, onExit, onChange, onResize = () 
   const countRunning = () => [...terminals.values()].filter(x => x.exitCode === null).length + others.size;
 
   return {
-    open, restore, forgetEntry, input, type, getLastInputAt, setNote, resize, size, attach, close, stopAll, detachAll, link, getTabs,
+    open, restore, forgetEntry, input, type, getLastInputAt, hasDraft, setNote, resize, size, attach, close, stopAll, detachAll, link, getTabs,
     getUnlinkedTabs, countRunning
   };
 }

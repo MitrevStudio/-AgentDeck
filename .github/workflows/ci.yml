@@ -26,6 +26,7 @@ jobs:
       - run: node scripts/test-resources.js
       - run: npm run test:load
       - run: npm run test:live
+      - run: npm run test:keep-warm
       - run: npm run test:drag-scroll
       - run: node scripts/test-codex-live.js
       - run: node scripts/test-codex-links.js
@@ -96,6 +97,7 @@ jobs:
       - run: node scripts/test-resources.js
       - run: npm run test:load
       - run: npm run test:live
+      - run: npm run test:keep-warm
       - run: npm run test:drag-scroll
       - run: node scripts/test-codex-live.js
       - run: node scripts/test-codex-links.js

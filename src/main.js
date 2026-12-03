@@ -211,7 +211,7 @@ function getWorkspaceView() {
     ...host.tabs().filter(x => panedIds.has(x.id)).map(x => [x.id, x.title]),
     ...[...remoteTerms.values()].map(x => [x.id, x.title])
   ]);
-  return { ...workspace.snapshot(), terminals: list };
+  return { ...workspace.snapshot(), terminals: list.map(x => (!x.node && keepWarm.isOn(x.id) ? { ...x, keepWarm: true } : x)) };
 }
 // Quitting leaves AgentDeck's own terminals running (the next start attaches to them again); the tray's "Stop all
 // terminals and quit" ends them, asked first while any runs.
@@ -352,7 +352,13 @@ function getSessionContext(key) {
   return usage.get()?.sessions.find(s => s.key === key)?.context || null;
 }
 const autopilot = require("./autopilot").createAutopilot({
-  terminals, liveSessions: (...a) => liveSessions(...a), getContext: getSessionContext, getPrefs: () => prefs.get(), t: (...a) => t(...a)
+  terminals, liveSessions: (...a) => liveSessions(...a), getContext: getSessionContext, getPrefs: () => prefs.get(),
+  isHeld: id => keepWarm.isPinging(id), t: (...a) => t(...a)
+});
+// "Keep the cache warm" of a pane (keep-warm.js): the tabs it is on for are marked in the view.
+const keepWarm = require("./keep-warm").createKeepWarm({
+  terminals, liveSessions: (...a) => liveSessions(...a), getContext: getSessionContext,
+  isBusy: id => autopilot.isRunning(id), onChange: () => sendWorkspace(), t: (...a) => t(...a)
 });
 let notifier = null;
 const autostart = require("./autostart");
@@ -1752,6 +1758,8 @@ function registerIpc() {
   });
   // Stop: the terminal ends on its computer, for every device (asked first in the window).
   handle("terminal:stop", id => stopTerm(text(id, 64)));
+  // "Keep the cache warm" of a pane, on or off: a Claude session in a terminal of this computer (keep-warm.js).
+  handle("terminal:keep-warm", (id, on) => keepWarm.set(text(id, 64), on === true));
   // A link clicked in a terminal.
   handle("link:open", url => openLink(text(url, 8192)));
   // The "Ports" menu of a pane (listPorts, portAddress above). The list is read when the menu opens, never on a timer.
@@ -2003,6 +2011,7 @@ if (!app.requestSingleInstanceLock()) {
     registerIpc();
     meetings.register();
     autopilot.start();
+    keepWarm.start();
 
     bar = createEdgeBar({
       preload: PRELOAD, onOpenManager: showManager, hotkeyLabel,

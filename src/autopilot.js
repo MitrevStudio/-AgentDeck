@@ -13,8 +13,9 @@ const STEPS = ["/remember:remember", "/compact"];
 const STEP_NOTES = ["autopilot.remembering", "autopilot.compacting"];
 
 // terminals: terminals.js; liveSessions(): live.js; getContext(key) -> {tokens} from usage-scan.js;
-// getPrefs() -> {autoCompact, autoCompactTokens}; t: i18n.
-function createAutopilot({ terminals, liveSessions, getContext, getPrefs, t }) {
+// getPrefs() -> {autoCompact, autoCompactTokens}; isHeld(tabId): keep-warm.js has a message of its own on the tab's
+// line; t: i18n.
+function createAutopilot({ terminals, liveSessions, getContext, getPrefs, isHeld = () => false, t }) {
   const runs = new Map();     // tab id -> { step, sentAt, started, enterTimer }
   const disarmed = new Set(); // tab ids compacted, until their context is small again
   let timer = null, polling = false;
@@ -68,6 +69,7 @@ function createAutopilot({ terminals, liveSessions, getContext, getPrefs, t }) {
       && !l.hasBackgroundShell
       && tokens >= threshold
       && !disarmed.has(tab.id)
+      && !isHeld(tab.id)
       && Date.now() - l.statusAt >= QUIET_AFTER_TURN_MS
       && terminals.getLastInputAt(tab.id) < l.statusAt;
   }
@@ -117,6 +119,8 @@ function createAutopilot({ terminals, liveSessions, getContext, getPrefs, t }) {
   }
 
   return {
+    // A run of this types into the tab: nobody else does meanwhile (keep-warm.js).
+    isRunning: tabId => runs.has(tabId),
     start() {
       timer ||= setInterval(async () => {
         if (polling) {
