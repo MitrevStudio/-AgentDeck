@@ -68,6 +68,7 @@ export function render(el, ctx) {
         <div class="row-tools">${iconBtn("pencil", t("computers.rename"), 'data-act="rename"')}</div></div></div>
       <div class="foot-actions">
         <button class="btn sm ghost" data-act="diag">${icon("pulse")}<span>${esc(t("computers.diag"))}</span></button>
+        <button class="btn sm ghost" data-act="lock">${icon("lock")}<span>${esc(t(ctx.appLock.state().set ? "lock.entryOn" : "lock.entry"))}</span></button>
         <button class="btn sm ghost danger" data-act="unpair">${icon("power")}<span>${esc(t("computers.unpair"))}</span></button>
       </div>`;
     wireConn(body, store, ctx);
@@ -94,6 +95,7 @@ export function render(el, ctx) {
       if (!next || next === name) return;
       try { await ctx.rename(next); name = next; ctx.toast(t("computers.renamed", { name: next })); draw(); } catch (err) { ctx.fail(err); }
     } else if (b.dataset.act === "diag") ctx.go("diag");
+    else if (b.dataset.act === "lock") ctx.go("lock");
     else if (b.dataset.act === "unpair") {
       if (await ctx.confirm(t("computers.unpairAsk"), t("computers.unpair"), { danger: true })) ctx.unpair();
     }

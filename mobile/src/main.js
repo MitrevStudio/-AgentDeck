@@ -10,11 +10,13 @@ import { createStore } from "./data.js";
 import { createRelayProvider } from "./provider-relay.js";
 import { createForwards } from "./forward.js";
 import { nativeForward } from "./forward-native.js";
-import { keystore, lock, deviceModel } from "./keystore.js";
+import { keystore, lock, deviceModel, nativeBiometric } from "./keystore.js";
 import { isIos, setupPhone } from "./phone.js";
 import { generateKeypair } from "../../src/mesh/noise.js";
 import { checkOffer, takeOffer, bytesText } from "./files.js";
 import { nativeFiles } from "./files-native.js";
+import { createLock } from "./lock.js";
+import { createLockUi } from "./lock-ui.js";
 import pkg from "../package.json";
 import { openSession } from "./screens/parts.js";
 import * as pairScreen from "./screens/pair.js";
@@ -29,10 +31,12 @@ import * as newScreen from "./screens/new-session.js";
 import * as computersScreen from "./screens/computers.js";
 import * as nodeScreen from "./screens/node.js";
 import * as filesScreen from "./screens/files.js";
+import * as lockScreen from "./screens/lock.js";
 
 const SCREENS = { pair: pairScreen, pairing: pairingScreen, routes: routesScreen, scan: scanScreen, diag: diagScreen, inbox: inboxScreen, session: sessionScreen, terminal: terminalScreen, files: filesScreen, new: newScreen, computers: computersScreen, node: nodeScreen };
 const TABS = ["inbox", "new", "computers"];
 const META_KEY = "agentdeck.nodes"; // provider-relay.js meta: which nodes are relays, when each was last seen (not secret)
+SCREENS.lock = lockScreen;
 
 const app = $("#app");
 let store = null;
@@ -192,6 +196,7 @@ function promptSheet(title, value, okLabel, { multiline = false, maxLength = 60 
 
 let bannerTimer = 0;
 function banner({ node, item }) {
+  if (appLock.state().locked) return; // nothing is shown or buzzed from under the lock
   // Not over the session's own screen, nor over its terminal (the header there says what it waits for).
   const top = current();
   if (top?.name === "session" && top.params.node === node && top.params.id === item.id) return;
@@ -467,11 +472,39 @@ const ctx = { store: null, forwards: null, go, back, toast, fail, confirm: confi
 let wakeTimer = 0;
 function wake() {
   clearTimeout(wakeTimer);
-  wakeTimer = setTimeout(() => { store?.wake(); }, 300);
+  // Not from under the lock: the links are made again once the owner is back (cameBack).
+  wakeTimer = setTimeout(() => { if (!appLock.state().locked) store?.wake(); }, 300);
 }
 function pause() {
   clearTimeout(wakeTimer);
   store?.pause();
+}
+
+// ---------- the lock (docs/MOBILE.md 17) ----------
+// A PIN of the app's own and, as a shortcut, the device's fingerprint or face (lock.js; the screens are lock-ui.js).
+// Locked at start, before the identity is read, and again when the app comes back after being away for the time the
+// user chose. While it is locked nothing under the pad is seen or pressed, no link is dialled, and the page a
+// forwarded port shows - a native view above this one - is put away.
+const appLock = createLock({
+  read: () => keystore.getLock(), write: record => keystore.setLock(record),
+  biometric: nativeBiometric(() => ({ title: t("lock.title"), reason: t("lock.bioReason"), cancel: t("lock.usePin") }))
+});
+const lockUi = createLockUi({
+  lock: appLock,
+  // The PIN is forgotten: the lock goes, and with it everything it guarded - the phone is unpaired.
+  onForgot: async () => { await appLock.wipe(); await unpair(); }
+});
+ctx.appLock = appLock;
+ctx.lockUi = lockUi;
+lock.confirm = () => lockUi.confirm();
+async function cameBack() {
+  if (!appLock.back()) return;
+  clearTimeout(wakeTimer);
+  try { forwards?.hide(); } catch {}
+  $("#banner").hidden = true;
+  await lockUi.unlock();
+  wake();
+  nextOffer();
 }
 
 // ---------- start ----------
@@ -481,8 +514,9 @@ async function boot() {
   trackViewport();
   document.body.classList.toggle("native", Boolean(window.Capacitor?.isNativePlatform?.()));
   nativeFiles(); // asked now whether it can keep files (files-native.js), so that it is known when one is offered
-  await lock.unlock();
   App.addListener("backButton", () => {
+    // Locked: Back leaves the app, it does not go anywhere in it.
+    if (appLock.state().locked) return App.minimizeApp();
     const sheet = topSheet();
     if (sheet) return sheet.click();
     if (stack.length > 1) back();
@@ -496,6 +530,14 @@ async function boot() {
   window.addEventListener("online", netWake);
   navigator.connection?.addEventListener?.("change", netWake);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") wake(); else pause(); });
+  // The lock's clock: when the app left the screen and when it is back on it. In the app that is the activity's own
+  // pause and resume (on an iPhone: the background, which the Face ID sheet is not); in a browser, the tab.
+  if (window.Capacitor?.isNativePlatform?.()) {
+    App.addListener("pause", () => appLock.away()).catch(() => {});
+    App.addListener("resume", cameBack).catch(() => {});
+  } else document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") cameBack(); else appLock.away(); });
+  // Locked at start: nothing is read or dialled before the owner is there.
+  if ((await appLock.load()).locked) await lockUi.unlock();
 
   if ((await keystore.getPeers()).length) {
     await relay();

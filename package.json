@@ -44,6 +44,8 @@
     "test:mobile-provider": "node scripts/test-mobile-provider.js",
     "test:mobile-forward": "node scripts/test-mobile-forward.js",
     "test:mobile-i18n": "node scripts/test-mobile-i18n.js",
+    "test:mobile-lock": "node scripts/test-mobile-lock.js",
+    "test:mobile-lock-live": "node scripts/test-mobile-lock-live.js",
     "test:mobile-text": "node scripts/test-mobile-text.js",
     "test:mobile-select": "node scripts/test-mobile-select.js",
     "test:shared-terminals": "node scripts/test-shared-terminals.js",
