@@ -43,7 +43,7 @@ const node = (name, { kind = "desktop", relayOnly = false, port = 0, inviteTtlMs
 };
 const phoneOf = (name = "Phone") => createWebClient({ WebSocket, keypair: noise.generateKeypair(), name, version: "test" });
 const isInvite = (x, n) => {
-  assert.deepEqual(Object.keys(x).sort(), ["code", "expires", "id", "key", "kind", "name"]);
+  assert.deepEqual(Object.keys(x).sort(), ["also", "code", "expires", "id", "key", "kind", "name"]);
   assert.equal(x.id, n.self().id);
   assert.equal(x.key, Buffer.from(n.identity().noise.publicKey).toString("hex"), "the node's Noise key");
   assert.match(x.code, /^[0-9A-Z]{4}(-[0-9A-Z]{4}){5}-[0-9A-Z]{2}$/, "a long token");

@@ -311,12 +311,13 @@ function createWebClient({ WebSocket, keypair, peers: initial = [], name = "Phon
   // The computers this phone was meant to reach but its pairing code could not carry (grants.js: off then, or over
   // what a code holds): a computer it paired with has handed them its key since, and says here what they are - id,
   // key, name. They are kept as if paired and dialled through the relay. Asked on every link-up and when the computer
-  // says there is news ("peers.offer"); never of a relay, which vouches for nothing. A computer with an older
-  // AgentDeck does not know the question.
+  // says there is news ("peers.offer"), and only of a desktop - by the kind this phone kept when it paired, not by
+  // what the node says of itself now: a relay or a host hands nobody on (no computer lets it), so its word that it
+  // does is not taken. A computer with an older AgentDeck does not know the question.
   const asking = new Set();
   async function takeOffers(id) {
     const c = conns.get(id);
-    if (!c || c.info.relayOnly || asking.has(id)) return;
+    if (!c || peers.get(id)?.kind !== "desktop" || c.info.relayOnly || asking.has(id)) return;
     asking.add(id);
     try {
       const offered = await c.link.call("peers.offers", { got: [...peers.keys()] }, { timeout: 10000 });

@@ -137,7 +137,7 @@ const entry = (inv, extra = {}) => ({ id: inv.id, k: pairCode.hexToKey(inv.key),
     const hex = n => n.toString(16).padStart(2, "0").repeat(32);
     const many = [{ id: hex(1), name: "Relay", kind: "relay", status: "online", hub: true, address: "relay.example.org", port: 7421, via: [] },
       ...Array.from({ length: MAX_NODES + 2 }, (_, i) => ({ id: hex(i + 2), name: `PC${i}`, kind: "desktop", status: "online", hub: false, via: [hex(1)] }))];
-    const fake = { nodes: () => many, request: async id => ({ id, key: hex(parseInt(id.slice(0, 2), 16) + 100), name: many.find(n => n.id === id).name, kind: "desktop", code: "0123-4567-89AB-CDEF-GHJK-MNPQ-RS", expires: Date.now() + 600000 }) };
+    const fake = { nodes: () => many, request: async (id, _method, params) => ({ also: params?.also || [], id, key: hex(parseInt(id.slice(0, 2), 16) + 100), name: many.find(n => n.id === id).name, kind: "desktop", code: "0123-4567-89AB-CDEF-GHJK-MNPQ-RS", expires: Date.now() + 600000 }) };
     const big = await makeInvite({ provider: fake, relay: hex(1), ids: many.slice(1).map(n => n.id) });
     assert.deepEqual([big.ok, big.included.length, big.later, big.skipped], [true, MAX_NODES, [`PC${MAX_NODES}`, `PC${MAX_NODES + 1}`], []], "the ones over the code's size are reached right after it");
     // No desktop in the code that could hand the device on (only hosts, or an AgentDeck behind this app): said.
@@ -146,6 +146,10 @@ const entry = (inv, extra = {}) => ({ id: inv.id, k: pairCode.hexToKey(inv.key),
       const none = await makeInvite({ provider: hosts, relay: hex(1), ids: many.slice(1).map(n => n.id) });
       assert.deepEqual([none.ok, none.included.length, none.later, none.skipped.map(x => x.code)], [true, MAX_NODES, [], ["needsDesktop", "needsDesktop"]]);
     }
+    // A desktop of the code that is not paired with the computer keeps nothing of it: not promised.
+    const strangers = { ...fake, request: async (id, method, params) => ({ ...(await fake.request(id, method, params)), also: (params?.also || []).slice(0, 1) }) };
+    const half = await makeInvite({ provider: strangers, relay: hex(1), ids: many.slice(1).map(n => n.id) });
+    assert.deepEqual([half.later, half.skipped], [[`PC${MAX_NODES}`], [{ name: `PC${MAX_NODES + 1}`, code: "needsDesktop" }]]);
     const wrong = await makeInvite({ provider: { ...fake, request: async id => ({ ...(await fake.request(id)), id: hex(99) }) }, relay: hex(1), ids: [hex(2)] });
     assert.deepEqual([wrong.ok, wrong.code], [false, "invalidData"], "an answer that names another node is no invite");
 

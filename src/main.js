@@ -1028,7 +1028,9 @@ const lanAddresses = () => Object.values(os.networkInterfaces()).flat().filter(a
 // An invite as a node answered pair.invite (mesh/links.js): checked before it goes into a QR code.
 function checkInvite(x, id) {
   if (!isObj(x) || x.id !== id || !/^[0-9a-f]{64}$/.test(x.key) || typeof x.code !== "string" || !/^[0-9A-Z-]{26,40}$/.test(x.code) || !Number.isFinite(x.expires)) throw new HostError("invalidData");
-  return { id: x.id, key: x.key, code: x.code, name: typeof x.name === "string" ? x.name.slice(0, 60) : "", kind: x.kind === "host" ? "host" : "desktop", expires: x.expires };
+  // also: the computers it will hand the phone on to (links.js invite); none from a node that does not say.
+  return { id: x.id, key: x.key, code: x.code, name: typeof x.name === "string" ? x.name.slice(0, 60) : "", kind: x.kind === "host" ? "host" : "desktop", expires: x.expires,
+    also: Array.isArray(x.also) ? x.also.filter(y => typeof y === "string") : [] };
 }
 // Adding a phone (docs/MOBILE.md 4): one-time invites from this computer and from the chosen ones, in one QR code.
 // relay: the id of the paired computer the phone dials ("" for none: the same network, every computer directly);
@@ -1085,6 +1087,12 @@ async function invitePhone({ relay = "", address = "", nodes: wanted = [] } = {}
   // This computer first, the others in the order they were ticked; the rest stays out of an easily scanned code.
   const order = new Map(ids.map((id, i) => [id, i]));
   const nodes = [entries[0], ...entries.slice(1).sort((a, b) => order.get(a.id) - order.get(b.id))];
+  // Promised only what a desktop of the code keeps (it is paired with that computer, and a host hands nobody on).
+  const kept = new Set(nodes.filter(x => x.kind === "desktop").flatMap(x => x.also || []));
+  for (const x of later.splice(0)) {
+    if (kept.has(x.id)) later.push(x);
+    else skipped.push({ name: x.name, error: t("settings.phones.noHolder") });
+  }
   try {
     const text = pairCode.encode({
       r: rel && { a: host, p: port, id: rel.id, k: pairCode.hexToKey(rel.key), c: rel.code, n: rel.name || r.name || "" },

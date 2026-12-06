@@ -33,7 +33,9 @@ export function inviteWays(nodes) {
 function checked(x, id) {
   const bad = () => Object.assign(new Error("Not a pairing invite."), { code: "invalidData" });
   if (!x || typeof x !== "object" || x.id !== id || !/^[0-9a-f]{64}$/.test(x.key) || typeof x.code !== "string" || !/^[0-9A-Z-]{26,40}$/.test(x.code) || !Number.isFinite(x.expires)) throw bad();
-  return { id: x.id, key: x.key, code: x.code, name: typeof x.name === "string" ? x.name.slice(0, 60) : "", kind: x.kind === "host" ? "host" : "desktop", expires: x.expires };
+  // also: the computers it will hand the new device on to (links.js invite); none from a node that does not say.
+  return { id: x.id, key: x.key, code: x.code, name: typeof x.name === "string" ? x.name.slice(0, 60) : "", kind: x.kind === "host" ? "host" : "desktop", expires: x.expires,
+    also: Array.isArray(x.also) ? x.also.filter(y => typeof y === "string") : [] };
 }
 
 // makeInvite({ provider, relay, ids, timeout }) -> { ok: true, text, expires, included: [name], later: [name],
@@ -72,15 +74,21 @@ export async function makeInvite({ provider, relay = "", ids = [], timeout = 100
   await Promise.all(wanted.map(async (c, i) => {
     try {
       const x = await ask(c.id), n = nodes.find(y => y.id === c.id);
-      entries[i] = { id: x.id, k: pairCode.hexToKey(x.key), c: x.code, n: x.name || c.name, t: x.kind, expires: x.expires, ...(hub ? {} : { a: n.address, p: n.port }) };
+      entries[i] = { id: x.id, k: pairCode.hexToKey(x.key), c: x.code, n: x.name || c.name, t: x.kind, expires: x.expires, also: x.also, ...(hub ? {} : { a: n.address, p: n.port }) };
     } catch (e) { skipped.push({ name: c.name, code: e.code }); }
   }));
   const list = entries.filter(Boolean);
   if (!list.length) return { ok: false, code: "noComputers", name: "", skipped };
+  // Promised only what a desktop of the code keeps: it is paired with that computer (a host hands nobody on).
+  const kept = new Set(list.filter(x => x.t === "desktop").flatMap(x => x.also));
+  for (const c of later.splice(0)) {
+    if (kept.has(c.id)) later.push(c);
+    else skipped.push({ name: c.name, code: "needsDesktop" });
+  }
   try {
     const text = pairCode.encode({
       r: rel && { a: hub.address, p: hub.port, id: rel.id, k: pairCode.hexToKey(rel.key), c: rel.code, n: rel.name || label(hub) },
-      n: list.map(({ expires, ...x }) => x)
+      n: list.map(({ expires, also: _also, ...x }) => x)
     });
     return { ok: true, text, expires: Math.min(...[rel, ...list].filter(Boolean).map(x => x.expires)), included: list.map(x => x.n || x.id.slice(0, 8)), later: later.map(c => c.name), skipped };
   } catch (e) {

@@ -20,6 +20,7 @@ const { createPeers, ID } = require("./peers");
 const { createPairGuard, createAdmission, addressSource } = require("./pair-guard");
 const { createInvites } = require("./invites");
 const { createGrants } = require("./grants");
+const GRANT_RETRY_MS = 60000;
 const pairProof = require("./pair-proof");
 const { createServer } = require("./server");
 const { connect } = require("./client");
@@ -548,11 +549,12 @@ function createLinks({ dir, defaultName, kind, version, api, log = () => {}, dis
   // key: this node's Noise public key (hex), which the phone checks at the handshake.
   // also: the ids of computers the phone is meant to reach as well, though they are not in its code - off now, or
   // over what a code holds (grants.js). Only computers this node is paired with count; the rest is dropped unsaid.
-  // A relay holds none: no computer lets it bring anybody in.
+  // A relay holds none: no computer lets it bring anybody in. The answer says which it kept (also), so that whoever
+  // makes the code promises only what some node of the code can carry out.
   function invite({ also = [] } = {}) {
     const wanted = relayOnly ? [] : [...new Set(Array.isArray(also) ? also.slice(0, 64) : [])].filter(x => typeof x === "string" && ID.test(x) && x !== identity.id && peers.get(x) && peers.get(x).kind !== "mobile");
     const { code, expires } = invites.mint({ also: wanted });
-    return { id: identity.id, key: Buffer.from(identity.noise.publicKey).toString("hex"), name: identity.settings.name, kind, code, expires };
+    return { id: identity.id, key: Buffer.from(identity.noise.publicKey).toString("hex"), name: identity.settings.name, kind, code, expires, also: wanted };
   }
   const about = () => ({ id: identity.id, key: Buffer.from(identity.noise.publicKey).toString("hex"), name: identity.settings.name, kind });
   // The grants this node holds, carried out for every computer it is linked with now (grants.js): the computer is
@@ -560,10 +562,15 @@ function createLinks({ dir, defaultName, kind, version, api, log = () => {}, dis
   // at once when it is linked here). A phone this node no longer trusts is vouched for nowhere. A computer that does
   // not know the call yet (an older AgentDeck), or does not answer, is asked again when it links next; one that
   // refuses - this node may not control it - is given up.
-  let carrying = false;
+  // Asked for while it runs (two computers back at once): it runs once more. What a linked computer did not answer
+  // is tried again every GRANT_RETRY_MS, for as long as it stays linked.
+  let carrying = false, carryAgain = false, carryTimer = null;
   async function carryGrants() {
-    if (carrying || !running || !grants) return;
+    if (!running || !grants) return;
+    if (carrying) { carryAgain = true; return; }
     carrying = true;
+    clearTimeout(carryTimer);
+    carryTimer = null;
     try {
       for (const g of grants.pending()) {
         const phone = peers.get(g.phone);
@@ -583,6 +590,12 @@ function createLinks({ dir, defaultName, kind, version, api, log = () => {}, dis
         }
       }
     } finally { carrying = false; }
+    if (!running) return;
+    if (carryAgain) { carryAgain = false; return void setTimeout(() => carryGrants(), 0); }
+    if (grants.pending().some(g => links.get(g.target)?.info)) {
+      carryTimer = setTimeout(() => carryGrants(), GRANT_RETRY_MS);
+      carryTimer.unref?.();
+    }
   }
   // What a paired peer may ask of this node about its peers. pair.invite {} -> invite(): for a peer that may control
   // this node - a desktop, or a phone, which adds another of its owner's devices (a tablet) from its own screen: it
@@ -762,6 +775,7 @@ function createLinks({ dir, defaultName, kind, version, api, log = () => {}, dis
   }
   function stop() {
     running = false;
+    clearTimeout(carryTimer);
     relay.stop();
     for (const id of [...retries.keys()]) clearRetry(id);
     for (const l of links.values()) l.link.close(1001, "going away");

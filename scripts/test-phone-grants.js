@@ -8,7 +8,9 @@
 //   * a phone forgotten before C is back is not brought to C; one forgotten everywhere after it is gone from C too;
 //   * peers.adopt: only from a computer that may control the node, only a phone, only under the key its id is made
 //     of, never over another key; peers.offers: only for the phone itself, and done with once the phone has them;
-//   * a host holds no power over a desktop: its grant is given up, not tried for ever; a relay is never believed;
+//   * two computers back at the same moment are both reached; an invite says which computers it keeps a grant for;
+//   * a host holds no power over a desktop: its grant is given up, not tried for ever; what a host says it has to
+//     offer is not taken by the phone (it asks desktops only);
 //   * a grant goes after its time.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -34,6 +36,16 @@ const node = (name, { kind = "desktop", relayOnly = false, port = 0, grantTtlMs 
 const phoneOf = (name, keypair = noise.generateKeypair()) => createWebClient({ WebSocket, keypair, name, version: "test" });
 const entry = inv => ({ id: inv.id, k: pairCode.hexToKey(inv.key), c: inv.code, n: inv.name, t: inv.kind });
 const hexKey = kp => Buffer.from(kp.publicKey).toString("hex");
+// A phone's call just after a computer was restarted: its link may be the old one, closing under the call.
+const soon = async (ph, id, method, params) => {
+  for (let i = 0; ; i++) {
+    try { return await ph.call(id, method, params); } catch (e) {
+      if (i > 80 || !["closed", "offline", "timeout"].includes(e?.code)) throw e;
+      ph.retryNow();
+      await sleep(250);
+    }
+  }
+};
 const grantsOf = name => { try { return JSON.parse(fs.readFileSync(path.join(root, name, "grants.json"), "utf8")); } catch { return { grants: [], offers: [] }; } };
 
 (async () => {
@@ -91,6 +103,10 @@ const grantsOf = name => { try { return JSON.parse(fs.readFileSync(path.join(roo
     // What the phone's "Add another device" asks: invites from the relay, A and B, each told that C is wanted too. A
     // computer that is not this node's peer, the node itself, a phone and nonsense in `also` are dropped unsaid.
     const also = [selfC.id, selfA.id, selfB.id, phone.id, "f".repeat(64), "nonsense", 7];
+    // The answer says what was kept, so that nothing is promised that nobody can carry out.
+    assert.deepEqual((await phone.call(selfA.id, "pair.invite", { also })).also, [selfC.id, selfB.id], "A keeps the computers it is paired with");
+    assert.deepEqual((await phone.call(selfR.id, "pair.invite", { also })).also, [], "a relay keeps none");
+    assert.deepEqual((await phone.call(selfA.id, "pair.invite")).also, []);
     const text = pairCode.encode({ r: await (async () => { const { t: _t, ...x } = entry(await phone.call(selfR.id, "pair.invite", { also })); return { a: "127.0.0.1", p: rPort, ...x }; })(),
       n: [entry(await phone.call(selfA.id, "pair.invite", { also })), entry(await phone.call(selfB.id, "pair.invite", { also }))] });
     const tablet = phoneOf("Tablet");
@@ -127,7 +143,7 @@ const grantsOf = name => { try { return JSON.parse(fs.readFileSync(path.join(roo
     // ---------- a computer over what a code holds: on, and reached at once ----------
     phone.retryNow();
     await wait(() => [selfA, selfB, selfC].every(x => phone.online(x.id)), "the first phone linked with A and C again", 60000);
-    const text2 = pairCode.encode({ r: await relayNode(), n: [entry(await phone.call(selfA.id, "pair.invite", { also: [selfD.id, selfC.id] }))] });
+    const text2 = pairCode.encode({ r: await relayNode(), n: [entry(await soon(phone, selfA.id, "pair.invite", { also: [selfD.id, selfC.id] }))] });
     const second = phoneOf("Second");
     phones.push(second);
     second.start();
@@ -135,10 +151,27 @@ const grantsOf = name => { try { return JSON.parse(fs.readFileSync(path.join(roo
     await wait(() => second.online(selfD.id) && second.online(selfC.id), "D and C, which were not in the code, reached at once");
     assert.equal((await second.call(selfD.id, "sessions.list")).answered, "D:sessions.list");
 
+    // ---------- two computers back at the same moment: neither is missed ----------
+    await Promise.all([c.stop(), d.stop()]);
+    await wait(() => !a.online(selfC.id) && !a.online(selfD.id), "C and D are off");
+    const both = phoneOf("Both");
+    phones.push(both);
+    both.start();
+    await pairCode.pairAll(both, pairCode.encode({ r: await relayNode(), n: [entry(await soon(phone, selfA.id, "pair.invite", { also: [selfC.id, selfD.id] }))] }));
+    await wait(() => both.online(selfA.id) && grantsOf("A").grants.length === 2, "A holds both grants");
+    c = node("C", { port: cPort });
+    d = node("D", { port: dPort });
+    all.push(c, d);
+    await Promise.all([c.start(), d.start()]);
+    await wait(() => both.online(selfC.id) && both.online(selfD.id), "both reached, though they came back together", 60000);
+    assert.deepEqual(grantsOf("A").grants, []);
+    phone.retryNow();
+    await wait(() => phone.online(selfA.id) && phone.online(selfC.id), "the first phone linked again");
+
     // ---------- forgotten before the computer is back: not brought to it ----------
     await d.stop();
     await wait(() => !a.online(selfD.id), "D is off");
-    const text3 = pairCode.encode({ r: await relayNode(), n: [entry(await phone.call(selfA.id, "pair.invite", { also: [selfD.id] }))] });
+    const text3 = pairCode.encode({ r: await relayNode(), n: [entry(await soon(phone, selfA.id, "pair.invite", { also: [selfD.id] }))] });
     const lost = phoneOf("Lost");
     phones.push(lost);
     lost.start();
@@ -159,7 +192,7 @@ const grantsOf = name => { try { return JSON.parse(fs.readFileSync(path.join(roo
     assert.equal(grantsOf("A").offers.some(o => o.phone === second.id), false);
 
     // ---------- a host's grant is given up; a relay's word is not taken ----------
-    const text4 = pairCode.encode({ r: await relayNode(), n: [entry(await phone.call(selfA.id, "pair.invite")), entry(await a.call(selfH.id, "pair.invite", { also: [selfC.id] }))] });
+    const text4 = pairCode.encode({ r: await relayNode(), n: [entry(await soon(phone, selfA.id, "pair.invite")), entry(await a.call(selfH.id, "pair.invite", { also: [selfC.id] }))] });
     const viaHost = phoneOf("Via host");
     phones.push(viaHost);
     viaHost.start();
@@ -167,6 +200,18 @@ const grantsOf = name => { try { return JSON.parse(fs.readFileSync(path.join(roo
     await wait(() => viaHost.online(selfH.id), "paired with the host");
     await wait(() => grantsOf("H").grants.length === 0, "the host gives up a grant it has no power to carry out");
     assert.equal(c.peers().get(viaHost.id), null);
+
+    // What a host (or a relay) says it has to offer is not taken: the phone asks only desktops. H is made to hold an
+    // offer no host could have earned.
+    await h.stop();
+    fs.writeFileSync(path.join(root, "H", "grants.json"), JSON.stringify({ grants: [], offers: [{ phone: viaHost.id, node: { id: selfD.id, key: Buffer.from(d.identity().noise.publicKey).toString("hex"), name: "D", kind: "desktop" }, expires: Date.now() + 3600000 }] }));
+    const h2 = node("H", { kind: "host" });
+    all.push(h2);
+    await h2.start();
+    await wait(() => { viaHost.retryNow(); return viaHost.online(selfH.id); }, "the phone linked with the host again", 60000);
+    assert.equal((await soon(viaHost, selfH.id, "peers.offers", { got: [] })).length, 1, "the host does hold an offer");
+    await sleep(1500);
+    assert.equal(viaHost.peers().some(x => x.id === selfD.id), false, "and the phone did not take it");
 
     // ---------- a grant goes after its time ----------
     let clock = 1000;
