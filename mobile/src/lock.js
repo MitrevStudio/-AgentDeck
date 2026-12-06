@@ -8,7 +8,8 @@
 //
 // Kept (keystore.js "lock", in the secure storage): { v: 1, salt, hash, iter, len, bio, after, fails, until }
 //   salt, hash: hex - PBKDF2-SHA256 of the PIN; len: the PIN's length (the pad sends it when that many are typed)
-//   bio: is the fingerprint / face allowed to unlock; after: ms the app may be away before it locks (0: at once)
+//   bio: is the fingerprint / face allowed to unlock; after: ms the app may be away before it locks (0: at once,
+//   the default)
 //   fails: wrong PINs in a row; until: ms - no PIN is taken before this (kept, so that restarting the app does not
 //   give new tries)
 import { pbkdf2Async } from "@noble/hashes/pbkdf2";
@@ -16,6 +17,9 @@ import { sha256 } from "@noble/hashes/sha2";
 
 export const PIN_MIN = 4, PIN_MAX = 8;
 export const GRACES = [0, 60000, 300000, 900000];
+// At once, unless the user chose otherwise: a minute's grace would let in whoever picks the device up right after its
+// owner put it down - the very case the lock is for.
+const GRACE = GRACES[0];
 export const FREE_TRIES = 5;
 const ITERATIONS = 60000;
 const WAITS = [30000, 60000, 300000, 900000]; // after the 5th, 6th, ... wrong PIN in a row; then an hour each
@@ -34,7 +38,7 @@ function valid(x) {
   if (!Number.isInteger(x.iter) || x.iter < 1 || !Number.isInteger(x.len) || x.len < PIN_MIN || x.len > PIN_MAX) return null;
   return {
     v: 1, salt: x.salt, hash: x.hash, iter: x.iter, len: x.len, bio: x.bio === true,
-    after: GRACES.includes(x.after) ? x.after : GRACES[1],
+    after: GRACES.includes(x.after) ? x.after : GRACE,
     fails: Number.isInteger(x.fails) && x.fails > 0 ? x.fails : 0, until: Number.isFinite(x.until) && x.until > 0 ? x.until : 0
   };
 }
@@ -48,7 +52,7 @@ export function createLock({ read, write, biometric = null, now = Date.now, iter
   const digest = async (pin, salt, iter) => toHex(await pbkdf2Async(sha256, new TextEncoder().encode(pin), fromHex(salt), { c: iter, dkLen: 32 }));
   const save = () => write(rec && { ...rec });
   const waitMs = () => (rec ? Math.max(0, rec.until - now()) : 0);
-  const state = () => ({ set: Boolean(rec), locked, len: rec?.len || 0, bio: Boolean(rec?.bio), after: rec?.after ?? GRACES[1], waitMs: waitMs(), left: rec ? Math.max(0, FREE_TRIES - rec.fails) : 0 });
+  const state = () => ({ set: Boolean(rec), locked, len: rec?.len || 0, bio: Boolean(rec?.bio), after: rec?.after ?? GRACE, waitMs: waitMs(), left: rec ? Math.max(0, FREE_TRIES - rec.fails) : 0 });
   const open = () => { if (!rec) throw failure("noLock"); if (locked) throw failure("locked"); };
 
   return {
@@ -65,7 +69,7 @@ export function createLock({ read, write, biometric = null, now = Date.now, iter
       if (locked) throw failure("locked");
       if (!validPin(pin)) throw failure("badPin");
       const salt = toHex(random(16));
-      rec = { v: 1, bio: false, after: GRACES[1], ...rec, salt, hash: await digest(pin, salt, iterations), iter: iterations, len: pin.length, fails: 0, until: 0 };
+      rec = { v: 1, bio: false, after: GRACE, ...rec, salt, hash: await digest(pin, salt, iterations), iter: iterations, len: pin.length, fails: 0, until: 0 };
       await save();
     },
     async remove() {

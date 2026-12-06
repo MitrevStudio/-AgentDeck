@@ -530,12 +530,13 @@ async function boot() {
   window.addEventListener("online", netWake);
   navigator.connection?.addEventListener?.("change", netWake);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") wake(); else pause(); });
-  // The lock's clock: when the app left the screen and when it is back on it. In the app that is the activity's own
-  // pause and resume (on an iPhone: the background, which the Face ID sheet is not); in a browser, the tab.
-  if (window.Capacitor?.isNativePlatform?.()) {
-    App.addListener("pause", () => appLock.away()).catch(() => {});
-    App.addListener("resume", cameBack).catch(() => {});
-  } else document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") cameBack(); else appLock.away(); });
+  // The lock's clock: when the app left the screen and when it is back on it - the activity's own pause and resume
+  // (on an iPhone: the background), and the page's visibility as well (a browser has only that; in the app it is the
+  // second witness, should the first event not reach the page before the system freezes it). Both may come for one
+  // absence: the first "away" starts the clock, the first "back" ends it. The Face ID sheet is no absence (lock.js).
+  App.addListener("pause", () => appLock.away()).catch(() => {});
+  App.addListener("resume", cameBack).catch(() => {});
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") cameBack(); else appLock.away(); });
   // Locked at start: nothing is read or dialled before the owner is there.
   if ((await appLock.load()).locked) await lockUi.unlock();
 

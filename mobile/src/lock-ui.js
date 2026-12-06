@@ -106,6 +106,9 @@ function pad({ title, sub = "", len = 0, cancel = false, bio = false, forgot = f
   // The keys of a real keyboard, whatever has the focus; nothing of it reaches the screen under the pad.
   const onKey = e => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // Of two pads (the app locked while one was open) only the one on top takes the keys: a PIN typed once must not
+    // count twice, nor answer the question under the lock as well.
+    if ([...document.querySelectorAll(".lock-screen")].at(-1) !== el) return;
     if (el.querySelector(".lock-ask")) return; // the "forgot" question has its own buttons
     if (/^\d$/.test(e.key)) press(null, e.key);
     else if (e.key === "Backspace") press("del");

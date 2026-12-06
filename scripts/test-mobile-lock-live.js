@@ -83,8 +83,9 @@ async function main() {
       const padTitle = () => page.eval("document.querySelector('.lock-screen h1')?.textContent ?? null");
       const visible = sel => page.eval(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); return !!el && getComputedStyle(el).visibility !== 'hidden'; })()`);
       const toastGone = () => page.eval("document.querySelector('#toast').hidden = true");
-      // The app leaves the screen and comes back, as the page sees it.
-      const away = hidden => page.eval(`Object.defineProperty(document, 'visibilityState', { get: () => '${hidden ? "hidden" : "visible"}', configurable: true }); document.dispatchEvent(new Event('visibilitychange'));`);
+      // The app leaves the screen and comes back, as the page sees it (both what the page and what @capacitor/app's
+      // browser side read: visibilityState and hidden).
+      const away = hidden => page.eval(`Object.defineProperty(document, 'visibilityState', { get: () => '${hidden ? "hidden" : "visible"}', configurable: true }); Object.defineProperty(document, 'hidden', { get: () => ${Boolean(hidden)}, configurable: true }); document.dispatchEvent(new Event('visibilitychange'));`);
       const lockRow = "document.querySelector('.computers [data-act=lock]')";
       const toSettings = async () => {
         await until("document.querySelector('.tabbar [data-tab=computers]')", "the tab bar");
@@ -141,9 +142,31 @@ async function main() {
       await tap("document.querySelector('.lock-settings [data-act=after]')");
       await until("document.querySelector('.sheet.menu')", "the times");
       assert.deepEqual(await page.eval("[...document.querySelectorAll('.sheet.menu .menu-label')].map(x => x.textContent)"), ["веднага", "1 мин", "5 мин", "15 мин"]);
+      assert.equal(await page.eval("document.querySelector('.lock-settings [data-act=after] .row-sub').textContent"), "веднага", "a new lock locks at once");
+      // A longer time weakens the lock: the PIN is asked for; back to "at once" asks for nothing.
       await sleep(350); // the sheet rises
+      await tap("document.querySelectorAll('.sheet.menu .menu-item')[1]");
+      await until("document.querySelector('.lock-screen [data-act=cancel]')", "a longer time asks for the PIN");
+      await typePin("4821");
+      await until("!document.querySelector('.lock-screen') && document.querySelector('.lock-settings [data-act=after] .row-sub').textContent === '1 мин'", "a minute");
+      await tap("document.querySelector('.lock-settings [data-act=after]')");
+      await until("document.querySelector('.sheet.menu')", "the times again");
+      await sleep(350);
       await tap("document.querySelector('.sheet.menu .menu-item')");
-      await until("document.querySelector('.lock-settings [data-act=after] .row-sub').textContent === 'веднага'", "locks at once (a shorter time asks for nothing)");
+      await until("!document.querySelector('.sheet.menu') && document.querySelector('.lock-settings [data-act=after] .row-sub').textContent === 'веднага'", "at once again, nothing asked");
+      assert.equal(await has("document.querySelector('.lock-screen')"), false);
+      // Locked while a question of the lock's own is open: the keys go to the pad on top only.
+      await tap("document.querySelector('.lock-settings [data-act=remove]')");
+      await until("document.querySelector('.lock-screen [data-act=cancel]')", "the question before removing");
+      await away(true);
+      await away(false);
+      await until("document.querySelectorAll('.lock-screen').length === 2", "locked over the open question");
+      for (const d of "4821") await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: d, text: d });
+      await until("document.querySelectorAll('.lock-screen').length === 1 && !document.querySelector('.lock-shut')", "open; the question is still there, unanswered");
+      assert.ok(await page.eval("localStorage.getItem('agentdeck.dev-insecure-keystore.lock')"), "the lock was not removed by the PIN typed to unlock");
+      assert.equal(await page.eval("JSON.parse(localStorage.getItem('agentdeck.dev-insecure-keystore.lock')).fails"), 0);
+      await tap("document.querySelector('.lock-screen [data-act=cancel]')");
+      await until("!document.querySelector('.lock-screen')", "the question given up");
       await away(true);
       await sleep(100);
       assert.equal(await has("document.querySelector('.lock-screen')"), false, "nothing changes while it is away");

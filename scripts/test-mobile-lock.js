@@ -4,7 +4,7 @@
 //   * a restart with a lock set starts locked; the right PIN opens it, a wrong one does not;
 //   * five wrong PINs, then waits that grow (30 s, 1 min, 5 min, 15 min, 1 h); during a wait even the right PIN is
 //     not taken; the count and the wait survive a restart; the right PIN afterwards clears them;
-//   * the app locks when it was away for the chosen time, not sooner; "at once" locks on any absence;
+//   * "at once" is how a new lock is set: any absence locks; with a time chosen, only an absence that long;
 //   * the device's own prompt (Face ID makes the app "leave") does not lock the app again, and does not count as
 //     an absence;
 //   * the fingerprint / face: turned on only after it worked once, never without the plugin; unlocks only while on;
@@ -24,7 +24,7 @@ const { pathToFileURL } = require("node:url");
 
   // ---------- no lock ----------
   let lock = make();
-  assert.deepEqual(await lock.load(), { set: false, locked: false, len: 0, bio: false, after: 60000, waitMs: 0, left: 0 });
+  assert.deepEqual(await lock.load(), { set: false, locked: false, len: 0, bio: false, after: 0, waitMs: 0, left: 0 });
   assert.deepEqual(await lock.tryPin("0000"), { ok: true });
   lock.away(); clock += 3600000;
   assert.equal(lock.back(), false, "nothing to lock with");
@@ -39,7 +39,7 @@ const { pathToFileURL } = require("node:url");
 
   // ---------- a PIN ----------
   await lock.setPin("4821");
-  assert.deepEqual(lock.state(), { set: true, locked: false, len: 4, bio: false, after: 60000, waitMs: 0, left: FREE_TRIES }, "set, and the app stays open");
+  assert.deepEqual(lock.state(), { set: true, locked: false, len: 4, bio: false, after: 0, waitMs: 0, left: FREE_TRIES }, "set, and the app stays open; it locks at once unless told otherwise");
   assert.ok(!kept.includes("4821"), "the PIN itself is not kept");
   const first = JSON.parse(kept);
   assert.deepEqual(Object.keys(first).sort(), ["after", "bio", "fails", "hash", "iter", "len", "salt", "until", "v"]);
@@ -81,6 +81,10 @@ const { pathToFileURL } = require("node:url");
   assert.deepEqual([JSON.parse(kept).fails, JSON.parse(kept).until], [0, 0]);
 
   // ---------- away and back ----------
+  lock.away();
+  assert.equal(lock.back(), true, "as set: any absence locks");
+  await lock.tryPin("4821");
+  await lock.setAfter(GRACES[1]);
   lock.away(); clock += 59000;
   assert.equal(lock.back(), false, "back within the minute: open");
   lock.away(); clock += 30000; lock.away(); clock += 30000;
