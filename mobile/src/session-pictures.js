@@ -78,7 +78,25 @@ export function createQueue(load) {
 // provider: the link (request(node, method, params, { timeout })); node, agent, id: the session.
 export function createSessionPictures({ provider, node, agent, id }) {
   const kept = new Map(); // key -> { type, bytes }, the one used last at the end
+  const coming = new Map(); // key -> the answer that is on its way: a tile tapped while its thumbnail loads asks once
   let keptBytes = 0;
+  async function ask(key) {
+    const r = shapePicture(await provider.request(node, "sessions.image", { agent, id, key }, { timeout: PICTURE_MS }));
+    if (!r) return null;
+    let bytes;
+    try { bytes = fromBase64(r.data); } catch { return null; }
+    const pic = { type: r.type, bytes };
+    if (bytes.length <= KEEP_BYTES && !kept.has(key)) {
+      kept.set(key, pic);
+      keptBytes += bytes.length;
+      while (keptBytes > KEEP_BYTES) {
+        const [old, gone] = kept.entries().next().value;
+        kept.delete(old);
+        keptBytes -= gone.bytes.length;
+      }
+    }
+    return pic;
+  }
   return {
     // -> what listOf makes of the answer.
     async list() {
@@ -86,24 +104,11 @@ export function createSessionPictures({ provider, node, agent, id }) {
     },
     // One picture by its key -> { type, bytes (Uint8Array) }, or null when it is no longer that picture there (the
     // transcript was rewritten) or is none a page may draw.
-    async picture(key) {
+    picture(key) {
       const have = kept.get(key);
-      if (have) { kept.delete(key); kept.set(key, have); return have; }
-      const r = shapePicture(await provider.request(node, "sessions.image", { agent, id, key }, { timeout: PICTURE_MS }));
-      if (!r) return null;
-      let bytes;
-      try { bytes = fromBase64(r.data); } catch { return null; }
-      const pic = { type: r.type, bytes };
-      if (bytes.length <= KEEP_BYTES && !kept.has(key)) {
-        kept.set(key, pic);
-        keptBytes += bytes.length;
-        while (keptBytes > KEEP_BYTES) {
-          const [old, gone] = kept.entries().next().value;
-          kept.delete(old);
-          keptBytes -= gone.bytes.length;
-        }
-      }
-      return pic;
+      if (have) { kept.delete(key); kept.set(key, have); return Promise.resolve(have); }
+      if (!coming.has(key)) coming.set(key, ask(key).finally(() => coming.delete(key)));
+      return coming.get(key);
     }
   };
 }

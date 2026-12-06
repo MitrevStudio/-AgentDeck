@@ -13,7 +13,7 @@
 //   * createQueue: one request at a time, the one asked for last first; one that left the view before its turn is
 //     given up; a result is kept, a failure is asked for anew;
 //   * createSessionPictures: a picture is taken only as a picture a page may draw (no SVG, base64 alone), comes as
-//     bytes, and is not asked for twice.
+//     bytes, and is not asked for twice - neither once it came nor while it is on its way.
 // The lines are xterm's own: a terminal that is written to and never opened, as in test-mobile-select.js.
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -181,6 +181,8 @@ const rejects = async (job, code, why) => assert.equal(await job.then(() => "", 
   assert.deepEqual([...pic.bytes], [0x89, 0x50, 0x4e, 0x47, 1, 2, 3], "the picture's bytes");
   assert.equal(await pics.picture("1.9.m.0"), pic, "kept: the one whose thumbnail was drawn opens at once");
   assert.equal(requests.filter(r => r[2] === "1.9.m.0").length, 1, "and is not asked for twice");
+  const [once, twice] = await Promise.all([pics.picture("4.9.m.0"), pics.picture("4.9.m.0")]);
+  assert.deepEqual([once, twice, requests.filter(r => r[2] === "4.9.m.0").length], [null, null, 1], "asked for again while it is on its way: one request");
   assert.equal(await pics.picture("2.9.m.0"), null, "no SVG");
   assert.equal(await pics.picture("3.9.m.0"), null, "base64 alone");
   assert.equal(await pics.picture("4.9.m.0"), null, "no longer that picture there");
