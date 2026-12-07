@@ -15,6 +15,12 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
 
 const Files = registerPlugin("Files");
+// What the system's viewer shows of the app's files is put away (iOS: it is a view above the page, which the app's
+// lock cannot cover - main.js). A native part without the call, or with nothing to close, is as good.
+export const closePreviews = () => {
+  if (!Capacitor.isNativePlatform?.() || Capacitor.getPlatform?.() !== "ios" || !Capacitor.isPluginAvailable?.("Files")) return;
+  Promise.resolve().then(() => Files.closePreviews()).catch(() => {});
+};
 const native = {
   begin: args => Files.begin(args),
   write: args => Files.write(args),

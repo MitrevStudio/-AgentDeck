@@ -314,11 +314,13 @@ function createWebClient({ WebSocket, keypair, peers: initial = [], name = "Phon
   // says there is news ("peers.offer"), and only of a desktop - by the kind this phone kept when it paired, not by
   // what the node says of itself now: a relay or a host hands nobody on (no computer lets it), so its word that it
   // does is not taken. A computer with an older AgentDeck does not know the question.
-  const asking = new Set();
+  // News that comes while it is being asked is asked about once more: the answer on its way may be from before it.
+  const asking = new Map();
   async function takeOffers(id) {
     const c = conns.get(id);
-    if (!c || peers.get(id)?.kind !== "desktop" || c.info.relayOnly || asking.has(id)) return;
-    asking.add(id);
+    if (!c || peers.get(id)?.kind !== "desktop" || c.info.relayOnly) return;
+    if (asking.has(id)) { asking.set(id, true); return; }
+    asking.set(id, false);
     try {
       const offered = await c.link.call("peers.offers", { got: [...peers.keys()] }, { timeout: 10000 });
       if (conns.get(id) !== c || !running) return;
@@ -330,7 +332,11 @@ function createWebClient({ WebSocket, keypair, peers: initial = [], name = "Phon
       }
       // Said back, so that the computer need not keep what the phone has by now.
       if (Array.isArray(offered) && offered.length) c.link.call("peers.offers", { got: [...peers.keys()] }, { timeout: 10000 }).catch(() => {});
-    } catch {} finally { asking.delete(id); }
+    } catch {} finally {
+      const again = asking.get(id);
+      asking.delete(id);
+      if (again && running) takeOffers(id);
+    }
   }
   const hello = () => ({ id: selfId, name, kind: "mobile", version, protocol: PROTOCOL, level: LEVEL, relay: 0, port: 0 });
   // A node's new name, from a hello on its link that is up (only the name: nothing else changes on a live link).

@@ -178,7 +178,8 @@ export function createLockUi({ lock, onForgot }) {
           e.stopPropagation();
           if (v === "0") return ask.remove();
           for (const b of ask.querySelectorAll("button")) b.disabled = true;
-          try { await onForgot(); } finally { p.close(); }
+          // Closed only once the phone is unpaired and the lock gone: a failure leaves the app locked as it was.
+          try { await onForgot(); p.close(); } catch { ask.remove(); p.state(t("lock.forgotFailed"), true); }
         };
         p.el.querySelector(".lock-box").append(ask);
         ask.querySelector("[data-v='0']").focus();
