@@ -541,12 +541,12 @@ async function boot() {
   // (on an iPhone: the background), and the page's visibility as well (a browser has only that; in the app it is the
   // second witness, should the first event not reach the page before the system freezes it). Both may come for one
   // absence: the first "away" starts the clock, the first "back" ends it. The Face ID sheet is no absence (lock.js).
-  // With a lock set, a file open in the system's viewer is closed as the app leaves: that view is above the page and
-  // would be there, readable, over the PIN pad.
-  const left = () => { appLock.away(); if (appLock.state().set) closePreviews(); };
-  App.addListener("pause", left).catch(() => {});
+  // With a lock set, a file open in the system's viewer is closed as the app goes to the background: that view is
+  // above the page and would be there, readable, over the PIN pad. Only by the app's own pause - the page may be told
+  // it is hidden while that very viewer covers it, and closing it then would close it as it opens.
+  App.addListener("pause", () => { appLock.away(); if (appLock.state().set) closePreviews(); }).catch(() => {});
   App.addListener("resume", cameBack).catch(() => {});
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") cameBack(); else left(); });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") cameBack(); else appLock.away(); });
   // Locked at start: nothing is read or dialled before the owner is there.
   if ((await appLock.load()).locked) await lockUi.unlock();
 
