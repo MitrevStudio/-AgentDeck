@@ -556,6 +556,8 @@ async function boot() {
     if (!appLock.state().set) return;
     if (gone) await new Promise(done => waiting.push(done));
     await lockUi.unlock();
+    // Open because the PIN was forgotten and the phone unpaired: that file is the last owner's, and is not shown.
+    if (!appLock.state().set) throw Object.assign(new Error("cancelled"), { code: "cancelled" });
   });
   App.addListener("pause", () => { gone = true; appLock.away(); if (appLock.state().set) closePreviews(); }).catch(() => {});
   App.addListener("resume", () => { gone = false; cameBack(); for (const done of waiting.splice(0)) done(); }).catch(() => {});

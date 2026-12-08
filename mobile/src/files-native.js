@@ -22,14 +22,16 @@ export const closePreviews = () => {
   Promise.resolve().then(() => Files.closePreviews()).catch(() => {});
 };
 // openGate(wait): before the system's viewer is asked for, wait() is awaited (main.js: the app is in front and not
-// locked) - a file whose bytes came while the app was away or locked is not shown over the lock.
+// locked) - a file whose bytes came while the app was away or locked is not shown over the lock. files.js asks
+// through `ready`, and looks at its Stop again afterwards: what was given up meanwhile is not shown at all.
 let gate = null;
 export const openGate = wait => { gate = wait; };
 const native = {
   begin: args => Files.begin(args),
   write: args => Files.write(args),
   finish: args => Files.finish(args),
-  open: async args => { if (gate) await gate(); return Files.open(args); },
+  ready: async () => { if (gate) await gate(); },
+  open: args => Files.open(args),
   cancel: args => Files.cancel(args),
   noKeep: ""
 };
