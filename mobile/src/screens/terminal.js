@@ -720,6 +720,7 @@ export function render(el, ctx, p) {
     }
     if (!tap) return;
     e.preventDefault(); // no emulated click: the taps are handled here
+    picTaps++; // any tap: a picture still looked for after an earlier one is not opened (openPicture)
     if (sel) { clearSel(); lastTap = null; return; } // a tap beside the selection puts it away
     if (lastTap && Date.now() - lastTap.t < DOUBLE_MS && Math.hypot(at.x - lastTap.x, at.y - lastTap.y) < 40) {
       clearTimeout(tapTimer);
@@ -731,7 +732,6 @@ export function render(el, ctx, p) {
     }
     lastTap = { ...at, t: Date.now() };
     clearTimeout(tapTimer);
-    picTaps++;
     // On a picture's path the tap shows the picture. Looked up now - by the time the tap is known to be a single one
     // the text may have moved on - and acted on then, so a double tap there still zooms.
     const hit = pictureAt(term, cellAt(at), PATH_NEAR);

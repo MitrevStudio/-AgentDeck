@@ -176,6 +176,27 @@ const { pathToFileURL } = require("node:url");
     kept = damaged;
     assert.equal((await make().load()).set, false, `no lock: ${damaged.slice(0, 20)}`);
   }
+  // What could not be written is not so in memory either: a new PIN, the grace, the fingerprint, the removal.
+  failWrite = true;
+  await assert.rejects(lock.setPin("2468"));
+  await assert.rejects(lock.setAfter(60000));
+  await assert.rejects(lock.setBio(false));
+  await assert.rejects(lock.remove());
+  failWrite = false;
+  assert.deepEqual([lock.state().set, lock.state().len, lock.state().after, lock.state().bio], [true, 6, 0, true]);
+  lock.lockNow();
+  assert.deepEqual([(await lock.tryPin("2468")).ok, (await lock.tryPin("135790")).ok], [false, true]);
+  {
+    const before = kept;
+    kept = null;
+    const fresh = make();
+    await fresh.load();
+    failWrite = true;
+    await assert.rejects(fresh.setPin("2468"));
+    failWrite = false;
+    assert.equal(fresh.state().set, false, "a first PIN that was not kept is no lock");
+    kept = before;
+  }
   // A wipe that could not remove what is kept leaves the lock as it was.
   lock.lockNow();
   failWrite = true;

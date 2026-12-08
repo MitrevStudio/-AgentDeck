@@ -21,11 +21,15 @@ export const closePreviews = () => {
   if (!Capacitor.isNativePlatform?.() || Capacitor.getPlatform?.() !== "ios" || !Capacitor.isPluginAvailable?.("Files")) return;
   Promise.resolve().then(() => Files.closePreviews()).catch(() => {});
 };
+// openGate(wait): before the system's viewer is asked for, wait() is awaited (main.js: the app is in front and not
+// locked) - a file whose bytes came while the app was away or locked is not shown over the lock.
+let gate = null;
+export const openGate = wait => { gate = wait; };
 const native = {
   begin: args => Files.begin(args),
   write: args => Files.write(args),
   finish: args => Files.finish(args),
-  open: args => Files.open(args),
+  open: async args => { if (gate) await gate(); return Files.open(args); },
   cancel: args => Files.cancel(args),
   noKeep: ""
 };

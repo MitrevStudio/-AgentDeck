@@ -56,6 +56,9 @@ export function createLock({ read, write, biometric = null, now = Date.now, iter
   const waitMs = () => (rec ? Math.max(0, rec.until - now()) : 0);
   const state = () => ({ set: Boolean(rec), locked, len: rec?.len || 0, bio: Boolean(rec?.bio), after: rec?.after ?? GRACE, waitMs: waitMs(), left: rec ? Math.max(0, FREE_TRIES - rec.fails) : 0 });
   const open = () => { if (!rec) throw failure("noLock"); if (locked) throw failure("locked"); };
+  // A change is one only once it is kept: what could not be written is taken back here too (undo), or the app would
+  // go on with a lock, or without one, that the next start does not know of.
+  const commit = async undo => { try { await save(); } catch (e) { undo(); throw e; } };
 
   return {
     state,
@@ -71,13 +74,15 @@ export function createLock({ read, write, biometric = null, now = Date.now, iter
       if (locked) throw failure("locked");
       if (!validPin(pin)) throw failure("badPin");
       const salt = toHex(random(16));
-      rec = { v: 1, bio: false, after: GRACE, ...rec, salt, hash: await digest(pin, salt, iterations), iter: iterations, len: pin.length, fails: 0, until: 0 };
-      await save();
+      const old = rec, next = { v: 1, bio: false, after: GRACE, ...rec, salt, hash: await digest(pin, salt, iterations), iter: iterations, len: pin.length, fails: 0, until: 0 };
+      rec = next;
+      await commit(() => { if (rec === next) rec = old; });
     },
     async remove() {
       open();
+      const old = rec;
       rec = null;
-      await save();
+      await commit(() => { rec = old; });
     },
     // Forgotten PIN: the lock goes (the caller unpairs the phone with it, or the lock would have kept nothing).
     // Not gone unless what is kept is gone too: a lock that only memory forgot would be back at the next start, and
@@ -91,8 +96,9 @@ export function createLock({ read, write, biometric = null, now = Date.now, iter
     async setAfter(ms) {
       open();
       if (!GRACES.includes(ms)) throw failure("invalidData");
+      const mine = rec, old = rec.after;
       rec.after = ms;
-      await save();
+      await commit(() => { mine.after = old; });
     },
     // Turning the fingerprint / face on asks for it once, so that it is known to work before the PIN is left untyped.
     async setBio(on) {
@@ -102,8 +108,9 @@ export function createLock({ read, write, biometric = null, now = Date.now, iter
         if (!a?.available) throw failure("noBiometric");
         if (!await this.biometric()) return false;
       }
+      const mine = rec, old = rec.bio;
       rec.bio = Boolean(on);
-      await save();
+      await commit(() => { mine.bio = old; });
       return true;
     },
     // What the device has: { available, kind: "face" | "fingerprint" | "", reason: "" | "notEnrolled" | "none" | ... }.
