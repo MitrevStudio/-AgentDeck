@@ -17,7 +17,7 @@ import { header, wireBack } from "./parts.js";
 import { createRemoteFiles, bytesText, kindOf, failure } from "../files.js";
 import { nativeFiles } from "../files-native.js";
 import { createSessionPictures, createQueue, sigOf, thumbByItself } from "../session-pictures.js";
-import { thumbnail } from "../picture.js";
+import { thumbnail, drawable } from "../picture.js";
 import { openViewer } from "./viewer.js";
 
 const RELOAD_MS = 5000; // the list is asked again at most this often
@@ -31,6 +31,9 @@ export function render(el, ctx, p) {
   const thumbs = createQueue(async key => {
     const pic = await pics.picture(key);
     if (!pic) return "";
+    // Not one of more pixels than the viewer draws (a few bytes can say a great many), nor one whose size its bytes
+    // do not say: the tile keeps the picture's sign, and a tap answers as the viewer does.
+    if (!drawable(pic.bytes)) return "";
     const small = await thumbnail(new Blob([pic.bytes], { type: pic.type })).catch(() => null);
     return small ? URL.createObjectURL(small) : "";
   });

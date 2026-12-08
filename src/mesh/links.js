@@ -612,15 +612,17 @@ function createLinks({ dir, defaultName, kind, version, api, log = () => {}, dis
   // peers.adopt { id, key, name } -> this node's { id, key, name, kind }: takes a phone on the word of a computer that
   // may control this node - as its pair.invite would let that computer bring any phone in (grants.js: the phone was
   // paired while this node was off, or its code was full). Only a phone, known by the key its id is made of; one
-  // this node has under another key is refused. peers.offers { got: [ids] } -> [{ id, key, name, kind }]: for a phone,
-  // the computers that took it this way and that it does not have yet.
+  // this node has under another key is refused. peers.offers { got: [ids], not: [ids] } -> [{ id, key, name, kind }]: for
+  // a phone, the computers that took it this way and that it does not have yet; not: the ones its user forgot there
+  // - what this node holds for them goes.
   function manage(from, method, params) {
     const p = peers.get(from);
     const computer = Boolean(p) && p.kind !== "mobile";
     if (method === "peers.offers") {
       if (!p || p.kind !== "mobile") throw new HostError("notAllowed", "Only a paired phone is owed computers.");
       const got = Array.isArray(params?.got) ? params.got.slice(0, 256).filter(x => typeof x === "string") : [];
-      return grants.offers(from, got);
+      const not = Array.isArray(params?.not) ? params.not.slice(0, 256).filter(x => typeof x === "string") : [];
+      return grants.offers(from, got, not);
     }
     if (method === "peers.adopt") {
       if (!computer || p.control !== true) throw new HostError("notAllowed", "Only a computer that may control this one can bring a phone to it.");

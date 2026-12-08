@@ -33,7 +33,7 @@ const node = (name, { kind = "desktop", relayOnly = false, port = 0, grantTtlMs 
   if (!fs.existsSync(path.join(root, name, "node.json"))) fs.writeFileSync(path.join(root, name, "node.json"), JSON.stringify({ port }));
   return createLinks({ dir: path.join(root, name), defaultName: name, kind, version: "test", api: method => ({ answered: `${name}:${method}` }), relayOnly, discover: false, log: () => {}, grantTtlMs });
 };
-const phoneOf = (name, keypair = noise.generateKeypair(), onPeersChanged = () => {}) => createWebClient({ WebSocket, keypair, name, version: "test", onPeersChanged });
+const phoneOf = (name, keypair = noise.generateKeypair(), onPeersChanged = () => {}, more = {}) => createWebClient({ WebSocket, keypair, name, version: "test", onPeersChanged, ...more });
 const entry = inv => ({ id: inv.id, k: pairCode.hexToKey(inv.key), c: inv.code, n: inv.name, t: inv.kind });
 const hexKey = kp => Buffer.from(kp.publicKey).toString("hex");
 // A phone's call just after a computer was restarted: its link may be the old one, closing under the call.
@@ -177,6 +177,34 @@ const grantsOf = name => { try { return JSON.parse(fs.readFileSync(path.join(roo
     assert.deepEqual(grantsOf("A").grants, []);
     phone.retryNow();
     await wait(() => phone.online(selfA.id) && phone.online(selfC.id), "the first phone linked again");
+
+    // ---------- a computer the user forgot on the phone is not brought back by another's promise ----------
+    const fickleKeys = noise.generateKeypair();
+    let fickleKept = [], fickleRefused = [];
+    const fickleOf = () => phoneOf("Fickle", fickleKeys, list => { fickleKept = list; }, { peers: fickleKept, refused: fickleRefused, onRefusedChanged: list => { fickleRefused = list; } });
+    let fickle = fickleOf();
+    phones.push(fickle);
+    fickle.start();
+    const codeWithD = async () => pairCode.encode({ r: await relayNode(), n: [entry(await soon(phone, selfA.id, "pair.invite", { also: [selfD.id] }))] });
+    await pairCode.pairAll(fickle, await codeWithD());
+    await wait(() => fickle.online(selfD.id), "D, which was not in the code, reached");
+    fickle.forget(selfD.id, { refuse: true });
+    assert.equal(fickle.peers().some(p => p.id === selfD.id), false);
+    assert.deepEqual(fickleRefused.map(r => r.id), [selfD.id], "what was forgotten is kept, to be refused later");
+    // Restarted, and promised D again by a computer that knows nothing of the Forget.
+    await fickle.stop();
+    fickle = fickleOf();
+    phones.push(fickle);
+    fickle.start();
+    await pairCode.pairAll(fickle, await codeWithD());
+    await wait(() => fickle.online(selfA.id), "it linked with A again");
+    await sleep(1500);
+    assert.equal(fickle.peers().some(p => p.id === selfD.id), false, "a forgotten computer is not taken back on another's word");
+    await wait(() => !grantsOf("A").grants.some(g => g.phone === fickle.id) && !grantsOf("A").offers.some(o => o.phone === fickle.id), "and what was held for it there is dropped");
+    // Paired with by its own code, it is the user's choice again.
+    await fickle.pairVia(selfD.id, (await a.call(selfD.id, "pair.invite")).code, { invite: true });
+    assert.deepEqual(fickleRefused, []);
+    await wait(() => fickle.online(selfD.id), "paired again by a code, it is back");
 
     // ---------- forgotten before the computer is back: not brought to it ----------
     await d.stop();
