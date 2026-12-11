@@ -39,15 +39,19 @@ function zoomable(body, img) {
   const fit = () => Math.max(1, Math.min(natural, body.clientWidth));
   const most = () => Math.max(natural, fit()) * ZOOM_MAX;
   let width = fit(), fitted = true, pinch = null, lastTap = null;
-  // at: the point of the view ({ x, y } from its corner) that stays over the same point of the picture.
+  // at: the point of the view ({ x, y } from its corner) that stays over the same point of the picture. Measured on
+  // the picture itself, before and after: a picture smaller than the view is in its middle (style.css), not at the
+  // corner the scrolling starts from.
   function set(next, at = { x: body.clientWidth / 2, y: body.clientHeight / 2 }) {
     next = Math.max(fit(), Math.min(most(), next));
-    const k = next / width, left = body.scrollLeft, top = body.scrollTop;
+    const view = body.getBoundingClientRect(), was = img.getBoundingClientRect();
+    const px = was.width ? (view.left + at.x - was.left) / was.width : 0.5, py = was.height ? (view.top + at.y - was.top) / was.height : 0.5;
     width = next;
     fitted = next <= fit() + 0.5;
     img.style.width = `${Math.round(width)}px`;
-    body.scrollLeft = (left + at.x) * k - at.x;
-    body.scrollTop = (top + at.y) * k - at.y;
+    const now = img.getBoundingClientRect();
+    body.scrollLeft += now.left + px * now.width - (view.left + at.x);
+    body.scrollTop += now.top + py * now.height - (view.top + at.y);
   }
   const point = (touch, r = body.getBoundingClientRect()) => ({ x: touch.clientX - r.left, y: touch.clientY - r.top });
   const start = e => {

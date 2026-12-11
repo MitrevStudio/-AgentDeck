@@ -15,8 +15,9 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
 
 const Files = registerPlugin("Files");
-// What the system's viewer shows of the app's files is put away (iOS: it is a view above the page, which the app's
-// lock cannot cover - main.js). A native part without the call, or with nothing to close, is as good.
+// What the system shows of the app's files is put away - the viewer, and the "Save to Files" sheet of a file being
+// kept, which then answers `cancelled` (iOS: they are views above the page, which the app's lock cannot cover -
+// main.js). A native part without the call, or with nothing to close, is as good.
 export const closePreviews = () => {
   if (!Capacitor.isNativePlatform?.() || Capacitor.getPlatform?.() !== "ios" || !Capacitor.isPluginAvailable?.("Files")) return;
   Promise.resolve().then(() => Files.closePreviews()).catch(() => {});
@@ -24,6 +25,7 @@ export const closePreviews = () => {
 // openGate(wait): before the system's viewer is asked for, wait() is awaited (main.js: the app is in front and not
 // locked) - a file whose bytes came while the app was away or locked is not shown over the lock. files.js asks
 // through `ready`, and looks at its Stop again afterwards: what was given up meanwhile is not shown at all.
+// `sheet`: keeping a file shows a sheet of the system's too (an iPhone), so finish waits the same way.
 let gate = null;
 export const openGate = wait => { gate = wait; };
 const native = {
@@ -31,6 +33,7 @@ const native = {
   write: args => Files.write(args),
   finish: args => Files.finish(args),
   ready: async () => { if (gate) await gate(); },
+  get sheet() { return Capacitor.getPlatform?.() === "ios"; },
   open: args => Files.open(args),
   cancel: args => Files.cancel(args),
   noKeep: ""

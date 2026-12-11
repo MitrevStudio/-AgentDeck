@@ -663,10 +663,39 @@ async function partsIn(dir) {
       await assert.rejects(held, code("cancelled"));
       assert.equal(plugin.opened.length, 1, "a file given up while that was waited for is not shown");
       assert.equal([...plugin.files.values()].find(f => f.path.endsWith("held.pdf")).state, "cancelled");
+      // Stop does not wait for the lock: the plugin never becomes ready, and the file is given up all the same.
+      plugin.ready = () => new Promise(() => { order.push("never"); });
+      const stopNow = new AbortController();
+      const shut = files.openFile(at("doc.pdf"), "stuck.pdf", { signal: stopNow.signal });
+      shut.catch(() => {});
+      while (!order.includes("never")) await new Promise(done => setTimeout(done, 10));
+      stopNow.abort();
+      await assert.rejects(shut, code("cancelled"));
+      assert.equal([...plugin.files.values()].find(f => f.path.endsWith("stuck.pdf")).state, "cancelled");
+      assert.equal(plugin.opened.length, 1);
       plugin.ready = async () => { order.push("ready"); };
       await files.openFile(at("doc.pdf"), "doc.pdf");
       assert.equal(plugin.opened.length, 2);
       plugin.opened.pop();
+      // A file kept where that shows a sheet of the system's (an iPhone) waits the same way before it is finished;
+      // where it shows none (Android's Downloads), it does not wait.
+      order.length = 0;
+      await files.download(at("doc.pdf"), "kept-1.pdf");
+      assert.deepEqual(order, [], "no sheet: keeping a file does not wait for the lock");
+      plugin.sheet = true;
+      await files.download(at("doc.pdf"), "kept-2.pdf");
+      assert.deepEqual(order, ["ready"], "a sheet: asked before the file is finished");
+      plugin.ready = () => new Promise(() => { order.push("never"); });
+      const stopKeep = new AbortController();
+      const waiting = files.download(at("doc.pdf"), "kept-3.pdf", { signal: stopKeep.signal });
+      waiting.catch(() => {});
+      while (!order.includes("never")) await new Promise(done => setTimeout(done, 10));
+      const kept3 = [...plugin.files.values()].find(f => f.path.endsWith("kept-3.pdf"));
+      assert.notEqual(kept3.state, "finished", "not finished - no sheet - behind the lock");
+      stopKeep.abort();
+      await assert.rejects(waiting, code("cancelled"));
+      assert.equal(kept3.state, "cancelled");
+      delete plugin.sheet;
       delete plugin.ready;
       console.log("ok: text, markdown and a picture looked at; the cap holds; a PDF opened through the plugin");
 

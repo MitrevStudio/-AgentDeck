@@ -75,7 +75,9 @@ const { createLink, PROTOCOL, LEVEL, outdated } = require("./protocol");
 const { bytesToHex, randomBytes, concatBytes } = require("@noble/hashes/utils");
 
 const ID = /^[0-9a-f]{64}$/;
-const REFUSE_MS = 31 * 24 * 60 * 60 * 1000; // a day over what a computer keeps a promise for (grants.js GRANT_TTL_MS)
+// A day over what a promise may live on a computer: a grant waits GRANT_TTL_MS (grants.js), and carried out on its last
+// day it is an offer for as long again.
+const REFUSE_MS = 61 * 24 * 60 * 60 * 1000;
 const RECONNECT_MIN_MS = 2000, RECONNECT_MAX_MS = 30000;
 const CONNECT_TIMEOUT_MS = 10000, HELLO_TIMEOUT_MS = 10000, PAIR_TIMEOUT_MS = 20000;
 const MAX_HOPS = 8, MAX_TUNNELS = 32;
