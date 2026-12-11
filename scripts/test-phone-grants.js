@@ -229,6 +229,22 @@ const grantsOf = name => { try { return JSON.parse(fs.readFileSync(path.join(roo
     assert.deepEqual([c.peers().get(second.id), d.peers().get(second.id)], [null, null]);
     assert.equal(grantsOf("A").offers.some(o => o.phone === second.id), false);
 
+    // ---------- a code scanned by a device that has its computer already ----------
+    // Paired and linked with A, it does not pair with A again - and is brought to D, which the code promises, all the
+    // same. The invite is used by that; one that promises nothing is left for another phone.
+    const again = phoneOf("Again");
+    phones.push(again);
+    again.start();
+    await pairCode.pairAll(again, pairCode.encode({ r: await relayNode(), n: [entry(await soon(phone, selfA.id, "pair.invite"))] }));
+    await wait(() => again.online(selfA.id) && again.online(selfR.id), "paired with the relay and A");
+    const plain = await soon(phone, selfA.id, "pair.invite"), promising = await soon(phone, selfA.id, "pair.invite", { also: [selfD.id] });
+    assert.ok((await pairCode.pairAll(again, pairCode.encode({ r: await relayNode(), n: [entry(plain)] }))).every(x => x.ok && x.already));
+    assert.deepEqual(await again.call(selfA.id, "peers.redeem", { invite: pairCode.inviteTag(plain.code) }), { taken: false }, "an invite that promises nothing is not used");
+    assert.ok((await pairCode.pairAll(again, pairCode.encode({ r: await relayNode(), n: [entry(promising)] }))).every(x => x.ok && x.already), "A is not paired again");
+    await wait(() => again.online(selfD.id), "D, promised by the code of a computer it had, reached");
+    assert.deepEqual(await again.call(selfA.id, "peers.redeem", { invite: pairCode.inviteTag(promising.code) }), { taken: false }, "the invite was used by that");
+    await assert.rejects(a.call(selfB.id, "peers.redeem", { invite: pairCode.inviteTag(plain.code) }), e => e.code === "notAllowed", "only for a phone");
+
     // ---------- a host's grant is given up; a relay's word is not taken ----------
     const text4 = pairCode.encode({ r: await relayNode(), n: [entry(await soon(phone, selfA.id, "pair.invite")), entry(await a.call(selfH.id, "pair.invite", { also: [selfC.id] }))] });
     const viaHost = phoneOf("Via host");

@@ -41,6 +41,7 @@ const MAX_NODES = 12;
 // What a QR code of version 27 (125 modules a side) holds in alphanumeric mode at level L.
 const FIT_TEXT = 2132;
 const ROUTE_TIMEOUT_MS = 20000;
+const REDEEM_TIMEOUT_MS = 10000;
 const ID = /^[0-9a-f]{64}$/;
 const KEY = /^[A-Za-z0-9_-]{43}$/;
 // An invite: a long token (peers.js longToken), 26 Crockford base32 characters once its dashes are gone.
@@ -319,7 +320,14 @@ async function pairAll(client, payload, { routeTimeoutMs = ROUTE_TIMEOUT_MS } = 
   }
   for (const x of p.n) {
     const key = keyToHex(x.k), state = held(x.id, key);
-    if (state === "linked") { result(x, x.t, { ok: true, already: true }); continue; }
+    if (state === "linked") {
+      // Not paired again, so its invite is not used - but the computers that invite promises (grants.js) are asked
+      // for all the same, or a device that scans a code of a computer it has would never be brought to them. A
+      // computer that does not know the call, or does not answer, leaves the pairing as good as it was.
+      await Promise.resolve().then(() => client.call(x.id, "peers.redeem", { invite: inviteTag(x.c) }, { timeout: REDEEM_TIMEOUT_MS })).catch(() => {});
+      result(x, x.t, { ok: true, already: true });
+      continue;
+    }
     if (state === "otherKey") { result(x, x.t, otherKey()); continue; }
     if (relayError) { result(x, x.t, { error: relayError }); continue; }
     try {

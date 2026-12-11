@@ -38,7 +38,7 @@ export function render(el, ctx, p) {
     const small = await thumbnail(new Blob([pic.bytes], { type: pic.type })).catch(() => null);
     return small ? URL.createObjectURL(small) : "";
   });
-  let left = false, list = null, sig = "", asking = false, askedAt = 0, timer = 0, seenAt = -1, viewer = null;
+  let left = false, list = null, sig = "", asking = false, again = false, askedAt = 0, timer = 0, seenAt = -1, viewer = null;
   const item = () => store.item(p.node, p.agent, p.id);
   const online = () => store.nodes().some(n => n.id === p.node && n.online);
 
@@ -106,14 +106,18 @@ export function render(el, ctx, p) {
   }
 
   async function load() {
-    if (asking || left) return;
+    if (left) return;
+    // News that came while the list was asked for may not be in the answer: it is asked for once more afterwards.
+    if (asking) { again = true; return; }
     if (!online()) { if (!list) draw(); return; }
     asking = true;
+    again = false;
     askedAt = Date.now();
     seenAt = item()?.updatedAt ?? -1;
     const next = await pics.list();
     asking = false;
     if (left) return;
+    if (again) Promise.resolve().then(load);
     // The computer went while it was asked: what was listed before stays.
     if (next.state === "offline" && list && !list.state) return;
     const nextSig = sigOf(next);

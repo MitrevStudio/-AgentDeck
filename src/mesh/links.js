@@ -138,7 +138,7 @@ function createLinks({ dir, defaultName, kind, version, api, log = () => {}, dis
     const link = createLink(ws, {
       onRequest: (method, params) => {
         if (!stillPaired()) throw unpaired();
-        if (method === "pair.invite" || method === "peers.revoke" || method === "peers.adopt" || method === "peers.offers") {
+        if (method === "pair.invite" || method === "peers.revoke" || method === "peers.adopt" || method === "peers.offers" || method === "peers.redeem") {
           if (!info) throw new HostError("handshake", "The protocol handshake has not completed.");
           return manage(id, method, params);
         }
@@ -616,7 +616,10 @@ function createLinks({ dir, defaultName, kind, version, api, log = () => {}, dis
   // paired while this node was off, or its code was full). Only a phone, known by the key its id is made of; one
   // this node has under another key is refused. peers.offers { got: [ids], not: [ids] } -> [{ id, key, name, kind }]: for
   // a phone, the computers that took it this way and that it does not have yet; not: the ones its user forgot there
-  // - what this node holds for them goes.
+  // - what this node holds for them goes. peers.redeem { invite: tag } -> { taken }: for a phone paired and linked
+  // here already, which therefore does not pair with the invite a code carries for this node (pair-code.js pairAll):
+  // the computers that invite promises are promised to it all the same, and the invite is used. An invite that
+  // promises nothing is left as it is - it still pairs another phone.
   function manage(from, method, params) {
     const p = peers.get(from);
     const computer = Boolean(p) && p.kind !== "mobile";
@@ -625,6 +628,15 @@ function createLinks({ dir, defaultName, kind, version, api, log = () => {}, dis
       const got = Array.isArray(params?.got) ? params.got.slice(0, 256).filter(x => typeof x === "string") : [];
       const not = Array.isArray(params?.not) ? params.not.slice(0, 256).filter(x => typeof x === "string") : [];
       return grants.offers(from, got, not);
+    }
+    if (method === "peers.redeem") {
+      if (!p || p.kind !== "mobile") throw new HostError("notAllowed", "Only a paired phone takes what a pairing code promises.");
+      const invite = invites.find(params?.invite);
+      if (!invite || !invite.also.length || !grants) return { taken: false };
+      invites.use(invite);
+      grants.add({ id: from, key: p.key, name: p.name || "" }, invite.also);
+      setTimeout(() => carryGrants(), 0);
+      return { taken: true };
     }
     if (method === "peers.adopt") {
       if (!computer || p.control !== true) throw new HostError("notAllowed", "Only a computer that may control this one can bring a phone to it.");
