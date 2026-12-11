@@ -11,7 +11,11 @@ const PROTOCOL = 1;
 // rest". Raise it with a change of that kind, and say here what the level brought.
 //   1 (or no level told): everything before levels.
 //   2: relay tunnels with flow control and several pieces at once (relay.js); forwarded ports (PORT-FORWARDING.md).
-const LEVEL = 2;
+//   3: pair.invite for a paired phone, so that it can add another device itself (links.js manage, MOBILE.md 4.1).
+//   4: a phone reaches later the computers its code could not carry: pair.invite { also }, peers.adopt, peers.offers,
+//      peers.redeem
+//      (grants.js, MOBILE.md 4.2).
+const LEVEL = 4;
 // Whether a peer that said `info` in its hello is behind this build.
 const outdated = info => (Number(info?.level) || 1) < LEVEL;
 const DEFAULT_TIMEOUT_MS = 30000;

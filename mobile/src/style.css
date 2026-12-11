@@ -47,8 +47,27 @@
 .viewer-text { margin: 0; padding: 8px 12px 20px; font: 12.5px/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .viewer-md { padding: 8px 14px 20px; font-size: 14.5px; line-height: 1.5; user-select: text; -webkit-user-select: text; overflow-wrap: anywhere; }
 .viewer-md pre { overflow-x: auto; }
-.viewer-image { min-height: 100%; display: flex; align-items: center; justify-content: center; background: #090b10; }
-.viewer-image img { display: block; max-width: 100%; height: auto; }
+/* The file's whole path, when its name alone does not say where it is (a picture a terminal's text or a session named). */
+.viewer-path { margin: 0; padding: 0 16px 6px; color: var(--muted); font: 11.5px/1.35 ui-monospace, Menlo, Consolas, monospace; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+/* A picture: its width is set by viewer.js (fitted, or zoomed by two fingers and a double tap). In the middle while
+   it is smaller than the view (the margins), from the view's corner and scrolled once it is larger. One finger
+   scrolls it; two are viewer.js's, not the browser's own zoom. */
+.viewer-body.zooms { touch-action: pan-x pan-y; background: #090b10; }
+.viewer-image { display: flex; width: max-content; min-width: 100%; min-height: 100%; background: #090b10; }
+.viewer-image img { display: block; flex: none; margin: auto; height: auto; max-width: none; -webkit-user-drag: none; }
+/* The pictures of a session (screens/pictures.js): tiles, the picture small over its name, whose it is and when. */
+.pic-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); align-items: start; gap: 10px; padding: 12px; }
+.pic { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 0 0 8px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card); color: var(--text); font: inherit; text-align: left; overflow: hidden; }
+.pic:active { background: var(--card-hover); }
+.pic.gone { opacity: .6; }
+.pic-thumb { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; aspect-ratio: 4 / 3; overflow: hidden; background: #090b10; color: var(--muted); }
+.pic-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; } /* a tall picture does not make its tile tall */
+.pic-thumb .ic { width: 26px; height: 26px; opacity: .7; }
+.pic-thumb small { font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.pic-name { padding: 2px 9px 0; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pic-meta { display: flex; align-items: center; gap: 6px; padding: 0 9px; color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; }
+.pic-from { flex: none; padding: 1px 6px; border-radius: var(--r-pill); background: var(--panel-2); font-weight: 600; }
+.pic-from.user { color: var(--accent); }
 .sheet.files-pick { display: flex; flex-direction: column; max-height: min(84%, 680px); }
 .pick-head { flex: none; display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 2px 12px 4px; }
 .pick-head > .ic { width: 18px; height: 18px; color: var(--muted); }
@@ -536,7 +555,7 @@ textarea { resize: none; line-height: 1.35; }
 .term-status { background: var(--bg); border-bottom: 1px solid var(--line); padding-top: 6px; }
 .term-status .reason { -webkit-line-clamp: 2; }
 .term-head:has(.term-status) .top { border-bottom: 0; }
-/* A picture on its way. */
+/* A picture on its way to the computer, or one of the terminal's text being looked for there. */
 .term-busy {
   position: absolute; left: 8px; top: 8px; z-index: 4; display: inline-flex; align-items: center; gap: 8px; min-height: 32px; max-width: calc(100% - 16px); padding: 4px 12px;
   border: 1px solid var(--line-3); border-radius: var(--r-pill); background: var(--raised); color: var(--text); font-size: 12.5px; font-weight: 600; box-shadow: var(--shadow-pop);
@@ -619,6 +638,13 @@ button.node-row:active { background: var(--card-hover); border-color: var(--line
 .node-row .tag { flex: none; height: 18px; padding: 0 7px; font-size: 11px; color: var(--wait); background: var(--wait-bg); }
 .end-ic.go { width: 32px; color: var(--faint); }
 .computers .foot-actions { justify-content: space-between; }
+/* "Add another device": rows that are ticked, and the code - always dark on white, with room around it, as wide as
+   the screen allows (a scanner reads neither an inverted code nor a small one). */
+.node-row.pick { padding-right: 12px; }
+.node-row.pick input { flex: none; width: 20px; height: 20px; min-height: 0; margin: 0; padding: 0; accent-color: var(--accent); box-shadow: none; }
+.invite-qr { margin: 6px auto 10px; padding: 6px; width: min(100%, 440px, calc(var(--vvh, 100vh) - 300px)); min-width: 220px; background: #fff; border-radius: var(--r-md); }
+.invite-qr svg { display: block; width: 100%; height: auto; }
+.invite .hint b { color: var(--text); font-variant-numeric: tabular-nums; }
 /* A computer's projects: a heading that folds its sessions open and shut, its tools at the end. */
 .proj-block { border-radius: var(--r-md); }
 .proj-head { display: flex; align-items: center; }
@@ -707,6 +733,37 @@ button.node-row:active { background: var(--card-hover); border-color: var(--line
 #app.screen-session ~ .toast { top: auto; bottom: calc(118px + var(--sab)); }
 #app.screen-terminal ~ .toast { top: auto; bottom: calc(108px + var(--sab)); }
 .kb-open #app.screen-terminal ~ .toast { bottom: calc(58px + var(--sab)); }
+
+/* The lock (lock-ui.js): a PIN pad over everything. While the app is locked nothing else in the page is there to be
+   seen, focused or pressed - whatever is added to it meanwhile. */
+body.locked > :not(.lock-screen) { visibility: hidden !important; }
+.sheet-backdrop.lock-screen { z-index: 100; align-items: center; background: var(--bg); padding: calc(12px + var(--sat)) calc(16px + var(--sar)) calc(12px + var(--sab)) calc(16px + var(--sal)); overflow-y: auto; }
+.lock-box { position: relative; display: flex; flex-direction: column; align-items: center; width: 100%; max-width: 320px; margin: auto; text-align: center; }
+.lock-box h1 { margin-top: 12px; font-size: 19px; font-weight: 700; }
+.lock-sub { margin-top: 4px; min-height: 18px; color: var(--muted); font-size: 13.5px; }
+.pin-dots { display: flex; gap: 12px; justify-content: center; margin: 18px 0 6px; min-height: 14px; }
+.pin-dots i { width: 13px; height: 13px; border-radius: 50%; border: 1.5px solid var(--line-2); }
+.pin-dots i.on { background: var(--accent); border-color: var(--accent); }
+.lock-state { min-height: 20px; color: var(--muted); font-size: 13px; }
+.pin-pad { display: grid; grid-template-columns: repeat(3, 72px); gap: 12px 20px; justify-content: center; margin-top: 10px; }
+.pin-key { display: grid; place-items: center; width: 72px; height: 62px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--card); color: var(--text); font-size: 24px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.pin-key:active { background: var(--card-hover); border-color: var(--line-2); }
+.pin-key:disabled { opacity: .4; }
+.pin-key[data-act] { border-color: transparent; background: none; color: var(--muted); }
+.pin-key[data-act="ok"]:not(:disabled), .pin-key[data-act="bio"] { color: var(--accent); }
+.pin-key .ic { width: 24px; height: 24px; }
+.lock-foot { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; min-height: 36px; margin-top: 16px; }
+.lock-ask { position: absolute; inset: -8px; z-index: 1; display: flex; flex-direction: column; justify-content: center; gap: 16px; padding: 16px; background: var(--bg); text-align: left; }
+.lock-ask p { color: var(--text); font-size: 14.5px; line-height: 1.45; user-select: text; -webkit-user-select: text; }
+.lock-box.shake { animation: shake .3s; }
+@keyframes shake { 25% { transform: translateX(-7px); } 75% { transform: translateX(7px); } }
+@media (max-height: 560px) {
+  .lock-box .logo { display: none; }
+  .pin-pad { gap: 6px 20px; }
+  .pin-key { height: 46px; font-size: 20px; }
+  .pin-dots { margin: 10px 0 2px; }
+  .lock-foot { margin-top: 8px; }
+}
 
 .sheet-backdrop { position: fixed; z-index: 50; inset: 0; background: var(--backdrop); display: flex; align-items: flex-end; justify-content: center; }
 .sheet { width: 100%; max-width: 520px; padding: 18px 16px calc(14px + var(--sab)); background: var(--panel); border-radius: var(--r-xl) var(--r-xl) 0 0; border-top: 1px solid var(--line-2); animation: rise .2s ease-out; }
@@ -812,6 +869,6 @@ button.menu-item:active { background: var(--panel-2); }
 .ios.vv-low .status-line .reason { -webkit-line-clamp: 1; }
 .ios.vv-low .dock .keystrip { display: none; }
 @media (min-width: 720px) {
-  .inbox, .computers, .new, .diag, .routes, .pairing, .session .msgs { max-width: 760px; margin: 0 auto; width: 100%; }
+  .inbox, .computers, .new, .diag, .routes, .pairing, .invite, .session .msgs { max-width: 760px; margin: 0 auto; width: 100%; }
   .searchbar { width: calc(100% - 24px); max-width: 736px; margin: 0 auto 4px; }
 }

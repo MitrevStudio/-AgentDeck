@@ -309,6 +309,9 @@ export function createRemoteFiles({ provider, node, plugin = null, whenOnline = 
         onProgress, signal, expect,
         first: async r => { file = (await plugin.begin({ name, size: r.size, keep })).file; }
       });
+      // Where keeping a file shows a sheet of the system's (plugin.sheet: an iPhone's "Save to Files"), not over the
+      // app's lock nor from behind it: as openFile below.
+      if (keep && plugin.sheet && typeof plugin.ready === "function") await raced(Promise.resolve().then(() => plugin.ready()), signal);
       stopped(signal);
       const done = await plugin.finish({ file });
       return { file, shown: done?.shown || name, size };
@@ -322,6 +325,11 @@ export function createRemoteFiles({ provider, node, plugin = null, whenOnline = 
   async function openFile(path, name, { type = "application/pdf", ...opts } = {}) {
     const r = await download(path, name, { ...opts, keep: false });
     try {
+      // Not over the app's lock, nor from behind it (the plugin's `ready`, where it has one - files-native.js); and
+      // not at all when it was given up while that was waited for (Stop, or the phone unpaired by "Forgot the PIN").
+      // Stop does not wait for the lock to be opened either.
+      if (typeof plugin.ready === "function") await raced(Promise.resolve().then(() => plugin.ready()), opts.signal);
+      stopped(opts.signal);
       await plugin.open({ file: r.file, type });
     } catch (e) {
       await Promise.resolve().then(() => plugin.cancel({ file: r.file })).catch(() => {});
@@ -523,7 +531,10 @@ export function createRemoteFiles({ provider, node, plugin = null, whenOnline = 
     return follow(job, opts);
   }
 
-  return { canDownload: Boolean(plugin), get noKeep() { return noKeep(); }, folder, download, openFile, preview, upload, rename, mkdir, remove, transfer };
+  // One entry by its whole path -> { name, dir, link, size, mtime }; a path that is not there rejects (fileMissing).
+  const stat = path => call("files.stat", { path });
+
+  return { canDownload: Boolean(plugin), get noKeep() { return noKeep(); }, folder, stat, download, openFile, preview, upload, rename, mkdir, remove, transfer };
 }
 
 // ---------- a file a computer sends ----------

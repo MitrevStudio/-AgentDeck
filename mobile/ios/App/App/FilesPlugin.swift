@@ -35,7 +35,8 @@ public class FilesPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "finish", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "open", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cancel", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "canKeep", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "canKeep", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "closePreviews", returnType: CAPPluginReturnPromise)
     ]
 
     private static let maxWrite = 256 * 1024   // the bytes of one write()
@@ -256,6 +257,20 @@ public class FilesPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /// The files QuickLook shows are put away, and the export sheets with them: the app is locking, and those views
+    /// are above the page's lock. A sheet put away answers its call as one the user closed (`cancelled`).
+    @objc func closePreviews(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            for shown in self.previews { shown.viewer?.dismiss(animated: false, completion: nil) }
+            self.previews.removeAll()
+            for open in Array(self.exports.values) {
+                open.picker?.presentingViewController?.dismiss(animated: false, completion: nil)
+                open.cancel()
+            }
+            call.resolve()
+        }
+    }
+
     @objc func canKeep(_ call: CAPPluginCall) {
         call.resolve(["keep": true])
     }
@@ -297,6 +312,7 @@ public class FilesPlugin: CAPPlugin, CAPBridgedPlugin {
                 }
             }
         }
+        delegate.picker = picker
         exports[id] = delegate
         picker.delegate = delegate
         // Only its own buttons close it; should a swipe still do, the presentation's delegate answers the call.
@@ -324,6 +340,7 @@ public class FilesPlugin: CAPPlugin, CAPBridgedPlugin {
         let viewer = QLPreviewController()
         viewer.dataSource = source
         viewer.delegate = source
+        source.viewer = viewer
         FilesPlugin.top(root).present(viewer, animated: true, completion: nil)
         call.resolve()
     }
@@ -386,9 +403,15 @@ private struct FilesFailure: LocalizedError {
 /// The export sheet's delegate: says once where the file went (nil: it went nowhere).
 private final class FilesExport: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
     private var done: ((URL?) -> Void)?
+    weak var picker: UIDocumentPickerViewController?
 
     init(done: @escaping (URL?) -> Void) {
         self.done = done
+    }
+
+    /// Put away by the app itself: no delegate call follows that.
+    func cancel() {
+        end(nil)
     }
 
     private func end(_ saved: URL?) {
@@ -414,6 +437,7 @@ private final class FilesExport: NSObject, UIDocumentPickerDelegate, UIAdaptiveP
 private final class FilesPreview: NSObject, QLPreviewControllerDataSource, QLPreviewControllerDelegate {
     let url: URL
     var onDismiss: (() -> Void)?
+    weak var viewer: QLPreviewController?
 
     init(url: URL) {
         self.url = url
