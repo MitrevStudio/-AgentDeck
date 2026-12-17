@@ -14,15 +14,17 @@
 //
 // What must never happen: a file on the phone put together from two versions (the size and time the first piece of a
 // download answered go back with every later one, and the host refuses a file that is no longer that one: `changed`;
-// the phone's unfinished file is then cancelled), a piece asked for before the last one came (one request in flight:
-// a piece is up to 256 KB, the link also carries the terminals), and an upload left half there (it is aborted, which
-// removes the host's `.agentdeck-part`). Nothing is written over: the host gives a copy, an upload and a moved thing
-// whose name is taken "name (2)"; a rename whose name is taken is offered "name (2)" here.
+// the phone's unfinished file is then cancelled), pieces out of the file's order (several are under way at once, as
+// many as their answers keep coming quickly for - pacer below, the link also carries the terminals - and each is taken
+// here, and by the host, only at the place where the one before it ended), and an upload left half there (it is
+// aborted, which removes the host's `.agentdeck-part`). Nothing is written over: the host gives a copy, an upload and
+// a moved thing whose name is taken "name (2)"; a rename whose name is taken is offered "name (2)" here.
 //
 // A link that goes while a file comes or goes ("offline", "timeout", "closed") is waited for and the same piece asked
 // again, a few times (RETRIES, each wait at most ONLINE_MS): a read is by its place and the host checks the size and
 // time again; a write is taken by the host only at the place where its last one ended, so a piece is never written
-// twice - one whose answer was lost is refused the second time and counted as there. The host forgets an upload whose
+// twice - one whose answer was lost is refused the second time and counted as there. The pieces that were under way
+// with it are asked again one at a time, in order, by the same rule. The host forgets an upload whose
 // link dropped: that one starts again from its first byte (RESTARTS). Stop does not wait for an answer on a link that
 // stalled: every request for a piece is given up the moment it is pressed.
 //
@@ -51,6 +53,10 @@
 import { toBase64, fromBase64 } from "./forward.js";
 
 export const CHUNK = 256 * 1024;              // bytes of one files.read / files.write (src/host/files.js CHUNK)
+const AHEAD = 8;                              // pieces of a file under way at once, at most (src/file-transfers.js AHEAD)
+const PACE_SLACK_MS = 20;                     // what an answer may take longer for no reason
+const PIECE_SLOW_MS = 150;                    // a piece that takes the link longer than this is too big for it
+const PIECE_MIN = 32 * 1024;                  // the smallest piece
 export const TEXT_MAX = 1024 * 1024;          // text and markdown looked at here (docs/FILES.md 1)
 export const IMAGE_MAX = 20 * 1024 * 1024;    // a picture looked at here
 const PIECE_MS = 60000;                       // one piece through the relay on a slow link, with the terminals beside it
@@ -65,6 +71,45 @@ const ONLINE_POLL_MS = 250;
 const SOON_MS = 2000;                         // what is told the computer after Stop is not waited for longer
 
 export const failure = (code, message = code) => Object.assign(new Error(message), { code });
+// How many pieces are under way now, of at most `max` - the desktop queue's rule (src/file-transfers.js pacer): one to
+// begin with, one more for every piece answered about as fast as the fastest so far, fewer once the answers take
+// longer. On a link that is only far that climbs to max; on a narrow one it stays where a keystroke's echo on the same
+// link is not kept waiting behind megabytes of a file; where one piece alone takes long there, the pieces get smaller
+// (size(): bytes of the next one, CHUNK at most). took(ms, sentAt): one answer's time, and how many pieces were
+// under way when its piece was sent, itself among them.
+function pacer(max) {
+  let depth = 1, size = CHUNK, slow = 0, sized = 0;
+  const bests = new Map(); // side -> its fastest answer for a whole piece of this size
+  const resized = () => { sized++; bests.clear(); slow = 0; };
+  return {
+    depth: () => depth,
+    size: () => size,
+    // What a piece sent now hands back with its answer's time: an answer for a piece of another size than the pieces
+    // are now says nothing about these.
+    sized: () => sized,
+    // side: whose answer it is, where two links are paced together (a file from one computer to another): each is
+    // compared with its own fastest. Only whole pieces are told: a file's short last piece, or a small file's only
+    // one, answers sooner than a whole piece can and would make every whole one look late.
+    took(ms, sentAt = depth, of = sized, side = "") {
+      if (of !== sized) return;
+      const best = Math.min(bests.get(side) ?? Infinity, ms);
+      bests.set(side, best);
+      const late = ms > 1.5 * best + PACE_SLACK_MS;
+      // Narrow, and a piece takes long to pass: an answer is later than the fastest one by about the time the pieces
+      // sent before it take the link, whatever the round trip is. Not once (that may be chance; and a link that
+      // carried four at once is not narrow): smaller pieces then, and the pace learnt again for them.
+      // Not where fewer than three may be under way (a computer that takes one piece at a time): the way back to
+      // whole pieces is a link that carries three at once, and there it would never be found.
+      if (max >= 3 && late && (ms - best) / Math.max(1, sentAt - 1) > PIECE_SLOW_MS && size > PIECE_MIN && ++slow >= 2) { size >>= 1; resized(); depth = 1; return; }
+      if (ms > 2.5 * best + PACE_SLACK_MS) depth = Math.max(1, depth >> 1);
+      else if (late) depth = Math.max(1, depth - 1);
+      else if (ms <= 1.25 * best + PACE_SLACK_MS && depth < max) {
+        // Wide after all (the link changed): whole pieces again.
+        if (depth >= 3 && size < CHUNK) { size <<= 1; resized(); depth--; } else if (++depth >= Math.min(4, max)) slow = 0;
+      }
+    }
+  };
+}
 const stopped = signal => { if (signal?.aborted) throw failure("cancelled"); };
 // The promise's own end, or `cancelled` the moment the signal fires: Stop does not wait for an answer that may take
 // a minute on a stalled link. What the promise ends with afterwards is nobody's.
@@ -207,7 +252,8 @@ export function listParams({ sort = "name", desc = false, filter = "" } = {}) {
 
 // ---------- the computer ----------
 export function createRemoteFiles({ provider, node, plugin = null, whenOnline = null }) {
-  const call = (method, params, timeout = 30000) => provider.request(node, method, params, { timeout });
+  // bytes: what the request carries (a piece to write), as the link carries bytes (mesh/protocol.js).
+  const call = (method, params, timeout = 30000, bytes = null) => provider.request(node, method, params, bytes ? { timeout, bytes } : { timeout });
   const noKeep = () => (plugin && typeof plugin.noKeep === "string" ? plugin.noKeep : "");
 
   // The computer linked again, or "offline" after ONLINE_MS - "cancelled" at once when Stop is pressed meanwhile.
@@ -250,28 +296,46 @@ export function createRemoteFiles({ provider, node, plugin = null, whenOnline = 
   }
 
   // ---------- bytes from there ----------
-  // The file a piece at a time, one request in flight, each piece (base64, as it came) handed to take() before the
-  // next is asked for. The first answer's size and time go back with every later request: the host refuses a file that
+  // The file a piece at a time, each piece handed to take() in the file's order - { base64(), bytes() }: the piece
+  // as the taker wants it, made from how it came (as bytes from a computer that sends them so, else as base64) - one take at a
+  // time. The first piece is asked for alone; once it answered, the next ones are asked for ahead of the one being
+  // taken (pacer above), each at the place the one before it ends when it is whole - an answer that is shorter is
+  // taken as it is, and what was asked past it is asked again from where it ended. The first answer's size and time
+  // go back with every later request: the host refuses a file that
   // changed meanwhile (`changed`). first(answer): before the first piece is taken (a plugin file is begun with the
   // size). max: a file bigger than this is refused before anything is taken.
   // expect: { size, mtime } the first piece already asks with (a file that is no longer that one: `changed`).
   // The size is the first answer's and nothing is taken on trust after it: a size that is no size, another size than
   // the one expected or answered before, and a piece that would go past the size (or past max) stop the reading - a
-  // computer that never says "eof" cannot fill the phone. A piece whose link went is asked for again (again()).
+  // computer that never says "eof" cannot fill the phone. A piece whose link went is asked for again (again()), and
+  // those asked for after it with it: their answers, if any come, are nobody's.
   async function readPieces(path, take, { onProgress, signal, max = Infinity, first, expect } = {}) {
-    let pos = 0, size, mtime, begun = false;
+    let pos = 0, next = 0, size, mtime, begun = false, asked = []; // asked: { pos, got } in the file's order
+    const pace = pacer(AHEAD);
+    const ask = at => {
+      const known = begun ? { size, mtime } : expect ? { size: expect.size, mtime: expect.mtime } : null;
+      const from = Date.now();
+      const len = pace.size(), deep = asked.length + 1, of = pace.sized();
+      const got = call("files.read", known ? { path, pos: at, len, raw: true, ...known } : { path, pos: at, len, raw: true }, PIECE_MS).then(r => { if ((r?.bytes instanceof Uint8Array ? r.bytes.length : typeof r?.data === "string" ? r.data.length * 3 / 4 : 0) >= len - 2) pace.took(Date.now() - from, deep, of); return r; });
+      got.catch(() => {});
+      return { pos: at, len, got };
+    };
     for (let tries = 0; ;) {
       stopped(signal);
-      const known = begun ? { size, mtime } : expect ? { size: expect.size, mtime: expect.mtime } : null;
+      // Never past the size; with nothing asked, the piece at `pos` is (the first, or the one that says "eof").
+      while (!asked.length || (begun && asked.length < pace.depth() && next < size)) { const a = ask(next); asked.push(a); next += a.len; }
       let r;
       try {
-        r = await raced(call("files.read", known ? { path, pos, len: CHUNK, ...known } : { path, pos, len: CHUNK }, PIECE_MS), signal);
+        r = await raced(asked[0].got, signal);
       } catch (e) {
         if (!LINK_GONE.has(e?.code) || tries >= RETRIES) throw e;
         tries++;
+        asked = [];
+        next = pos;
         await again(e, signal);
         continue;
       }
+      asked.shift();
       tries = 0;
       if (!r || !Number.isSafeInteger(r.size) || r.size < 0) throw failure("fileFailed");
       if (!begun) {
@@ -281,14 +345,16 @@ export function createRemoteFiles({ provider, node, plugin = null, whenOnline = 
         ({ size, mtime } = r);
         await first?.(r);
       } else if (r.size !== size) throw failure("changed");
-      const n = base64Bytes(r.data);
+      // The piece as bytes (asked for so: raw), or as base64 from a computer from before that.
+      const raw = r.bytes instanceof Uint8Array, n = raw ? r.bytes.length : base64Bytes(r.data);
       if (n > CHUNK || (!n && !r.eof)) throw failure("fileFailed");
       if (pos + n > max) throw failure("tooBigToView");
       if (pos + n > size) throw failure("changed");
-      if (n) await take(r.data, n);
+      if (n) await take({ base64: () => (raw ? toBase64(r.bytes) : r.data), bytes: () => (raw ? r.bytes : fromBase64(r.data)) }, n);
       pos += n;
       onProgress?.({ bytes: pos, total: size });
       if (r.eof) break;
+      if (asked.length ? asked[0].pos !== pos : next !== pos) { asked = []; next = pos; }
     }
     // The pieces end where the size said: anything else is not the file whose size was handed back.
     if (pos !== size) throw failure("changed");
@@ -305,7 +371,7 @@ export function createRemoteFiles({ provider, node, plugin = null, whenOnline = 
     if (keep && noKeep()) throw failure(noKeep());
     let file = null;
     try {
-      const { size } = await readPieces(path, data => plugin.write({ file, data }), {
+      const { size } = await readPieces(path, piece => plugin.write({ file, data: piece.base64() }), {
         onProgress, signal, expect,
         first: async r => { file = (await plugin.begin({ name, size: r.size, keep })).file; }
       });
@@ -339,7 +405,7 @@ export function createRemoteFiles({ provider, node, plugin = null, whenOnline = 
     if (!max) throw failure("invalidData");
     if (entry.size > max) throw failure("tooBigToView");
     const parts = [];
-    const { size } = await readPieces(path, data => { parts.push(fromBase64(data)); }, { onProgress, signal, max });
+    const { size } = await readPieces(path, piece => { parts.push(piece.bytes()); }, { onProgress, signal, max });
     const bytes = new Uint8Array(size);
     let at = 0;
     for (const part of parts) { bytes.set(part, at); at += part.length; }
@@ -351,14 +417,26 @@ export function createRemoteFiles({ provider, node, plugin = null, whenOnline = 
   }
 
   // ---------- bytes to there ----------
+  // How many pieces of one upload the computer takes before it answered the first of them (host.info filesAhead; one
+  // for a computer that does not say: its AgentDeck is from before that and refuses a piece sent ahead).
+  let takes = 0;
+  async function takesAhead() {
+    if (takes) return takes;
+    const info = await call("host.info", {}).catch(() => null);
+    if (!info) return 1;
+    takes = Math.max(1, Math.min(AHEAD, Number.isInteger(info.filesAhead) ? info.filesAhead : 1));
+    return takes;
+  }
   // A file of the phone (a File from <input type="file">, or any Blob) into a folder there, read a piece at a time with
-  // slice(), one piece in flight. The host writes it under `.agentdeck-part` and gives it its name - "name (2)" when
+  // slice(), as many pieces under way as the computer takes and the link carries (pacer above). The host writes it
+  // under `.agentdeck-part` and gives it its name - "name (2)" when
   // that is taken - only once it is whole; anything that fails here, or Stop, aborts it, which removes the part.
   // A link that went: the same piece again (sendPiece), and an upload the host forgot with its link from the first
   // byte again, under a new files.begin.
   async function upload(dir, sep, blob, name, { onProgress, signal } = {}) {
     if (!dir) throw failure("invalidData");
     const size = blob.size, target = join(dir, sep, checkName(name));
+    const ahead = await raced(takesAhead(), signal);
     for (let restarts = 0; ; restarts++) {
       stopped(signal);
       const beginning = call("files.begin", { path: target, size });
@@ -371,7 +449,7 @@ export function createRemoteFiles({ provider, node, plugin = null, whenOnline = 
         throw e;
       }
       try {
-        const done = await sendAll(up, blob, size, { onProgress, signal });
+        const done = await sendAll(up, blob, size, { onProgress, signal, ahead });
         if (done) return done;
         if (restarts >= RESTARTS) throw failure("jobMissing");
       } catch (e) {
@@ -383,15 +461,40 @@ export function createRemoteFiles({ provider, node, plugin = null, whenOnline = 
   }
   // The pieces of an upload the host began, then its commit -> { path }, or null when the host no longer knows the
   // upload (its link dropped: what had come is gone there).
-  async function sendAll(up, blob, size, { onProgress, signal }) {
-    for (let pos = 0; pos < size;) {
+  // The pieces go in the file's order, the next one without waiting for the answer to the one before while fewer
+  // than the pace's are unanswered; the bytes count once the host answered for them. A piece whose link went: all
+  // that are under way are let end, then each of them is asked again alone, in order (sendPiece's rule for a piece
+  // asked again holds only with nothing else under way: the host's `invalidData` then says one thing).
+  async function sendAll(up, blob, size, { onProgress, signal, ahead = 1 }) {
+    const pace = pacer(ahead), sent = []; // sent: { pos, data, len, got } not answered yet, in order
+    let there = 0;
+    const has = len => { there += len; onProgress?.({ bytes: there, total: size }); };
+    for (let pos = 0; pos < size || sent.length;) {
       stopped(signal);
-      const bytes = new Uint8Array(await blob.slice(pos, Math.min(size, pos + CHUNK)).arrayBuffer());
-      if (!bytes.length) throw failure("fileFailed"); // the phone's file is shorter than it said
-      stopped(signal);
-      if (!(await sendPiece(up, pos, toBase64(bytes), signal))) return null;
-      pos += bytes.length;
-      onProgress?.({ bytes: pos, total: size });
+      if (pos < size && sent.length < pace.depth()) {
+        const bytes = new Uint8Array(await blob.slice(pos, Math.min(size, pos + pace.size())).arrayBuffer());
+        if (!bytes.length) throw failure("fileFailed"); // the phone's file is shorter than it said
+        stopped(signal);
+        const data = bytes, from = Date.now(), deep = sent.length + 1, of = pace.sized(), whole = bytes.length === pace.size();
+        const got = call("files.write", { upload: up.upload, pos }, PIECE_MS, data).then(() => { if (whole) pace.took(Date.now() - from, deep, of); });
+        got.catch(() => {});
+        sent.push({ pos, data, len: bytes.length, got });
+        pos += bytes.length;
+        continue;
+      }
+      try {
+        await raced(sent[0].got, signal);
+      } catch (e) {
+        if (!LINK_GONE.has(e?.code)) throw e;
+        await raced(Promise.allSettled(sent.map(x => x.got)), signal);
+        await again(e, signal);
+        for (const x of sent.splice(0)) {
+          if (!(await sendPiece(up, x.pos, x.data, signal, true))) return null;
+          has(x.len);
+        }
+        continue;
+      }
+      has(sent.shift().len);
     }
     stopped(signal);
     return commit(up, size, signal);
@@ -400,11 +503,11 @@ export function createRemoteFiles({ provider, node, plugin = null, whenOnline = 
   // after a link that went, the host answers one of three things: it takes the piece (the first never arrived);
   // `invalidData` - the first did arrive and only its answer was lost, the host is past `pos` and writes nothing
   // twice (were that guess wrong, the next piece or the commit is refused the same way and the upload fails whole);
-  // `jobMissing` - the upload went with the link.
-  async function sendPiece(up, pos, data, signal) {
-    for (let tries = 0; ; tries++) {
+  // `jobMissing` - the upload went with the link. asked: it was sent once already (sendAll), this is the asking again.
+  async function sendPiece(up, pos, data, signal, asked = false) {
+    for (let tries = asked ? 1 : 0; ; tries++) {
       try {
-        await raced(call("files.write", { upload: up.upload, pos, data }, PIECE_MS), signal);
+        await raced(call("files.write", { upload: up.upload, pos }, PIECE_MS, data), signal);
         return true;
       } catch (e) {
         if (tries && e?.code === "invalidData") return true;

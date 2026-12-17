@@ -78,14 +78,12 @@ const CONNECT_TIMEOUT_MS = 10000, HELLO_TIMEOUT_MS = 10000, PAIR_TIMEOUT_MS = 20
 const MAX_HOPS = 8, MAX_TUNNELS = 32;
 // As relay.js: 32 KB of a tunnel per relay.data (43692 characters of base64), and what may wait to go.
 const PIECE = 32768, MAX_DATA = 43692, MAX_BACKLOG = 32 * 1024 * 1024;
+// The pieces of one tunnel a hub is sent before it answered the first of them: 1 MB, of the 4 MB at which the hub
+// closes a tunnel (relay.js HELD_MAX). A hub from before that (its hello does not say `wide: 1`, protocol.js) is sent one at a time.
+const AHEAD = 32;
 
 const failure = (code, message) => Object.assign(new Error(message), { code });
 const isObj = v => v !== null && typeof v === "object" && !Array.isArray(v);
-function toBase64(bytes) {
-  let s = "";
-  for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
-  return btoa(s);
-}
 function fromBase64(text) {
   const s = atob(text);
   const out = new Uint8Array(s.length);
@@ -175,20 +173,21 @@ function createWebClient({ WebSocket, keypair, peers: initial = [], name = "Phon
     });
   }
   // A tunnel through the hub at route.path[0]: a pipe of Noise messages, [length:4][message] as bytes, up to 32 KB
-  // per relay.data, one at a time (each waits for the hub's answer: that is the flow control).
+  // per relay.data, at most `ahead` of them not answered by the hub yet (its answers are the flow control).
   async function openTunnel(route) {
     const hubId = route.path[0], hubLink = conns.get(hubId)?.link;
     const path = [selfId, ...route.path];
     if (!hubLink || !conns.get(hubId).direct) throw failure("unreachable", "That relay is not connected.");
     if (path.length > MAX_HOPS || tunnels.size >= MAX_TUNNELS) throw failure("unreachable", "Too far, or too many tunnels.");
     const id = uuid();
+    const ahead = conns.get(hubId).info.wide ? AHEAD : 1;
     const waiting = []; // what the pipe sent and the hub has not been handed yet, in order
-    let flushing = null, busy = false, backlog = 0, gone = false, f = null; // flushing: the last flush(), as a promise
+    let flying = 0, sent = 0, roomAsked = false, idle = [], backlog = 0, gone = false, f = null; // sent: bytes of the pieces under way; idle: who waits for all of it to have gone
     const finish = () => { gone = true; tunnels.delete(id); };
     // The next relay.data: as much of what waits as a piece takes, across the messages' borders (the tunnel is a
-    // stream of bytes). So whatever gathered during one round trip goes in the next one - the acknowledgements of a
+    // stream of bytes). So whatever gathered while the hub took no more goes in one piece - the acknowledgements of a
     // forwarded port's stream, keystrokes, the few bytes by which a 32 KB frame with its headers is over a piece -
-    // rather than a round trip each.
+    // rather than a piece each.
     function nextPiece() {
       const parts = [];
       for (let n = 0; waiting.length && n < PIECE;) {
@@ -199,32 +198,42 @@ function createWebClient({ WebSocket, keypair, peers: initial = [], name = "Phon
       }
       return parts.length === 1 ? parts[0] : concatBytes(...parts);
     }
-    // One piece at a time until nothing waits. A piece the hub did not take: the tunnel is over, the rest is dropped.
-    async function flush() {
-      busy = true;
-      try {
-        while (waiting.length) {
-          const piece = nextPiece();
-          await hubLink.call("relay.data", { id, data: toBase64(piece) });
-          backlog -= piece.length;
-        }
-      } catch {
-        waiting.length = 0;
-        if (!gone) f.pipe.close();
-      } finally { busy = false; }
+    // What waits goes, in order (the link keeps the order of what it is handed), while the hub takes more. A piece
+    // the hub did not take: the tunnel is over, the rest is dropped.
+    function flush() {
+      // No more than the piece under way while the hub's link has pieces waiting their turn (protocol.js bulkBusy):
+      // what stands in front of a keystroke is then a few pieces, and not all those sent ahead.
+      if (waiting.length && flying && flying < ahead && hubLink.bulkBusy()) { if (!roomAsked) { roomAsked = true; hubLink.bulkRoom().then(() => { roomAsked = false; flush(); }); } return; }
+      while (waiting.length && flying < ahead && (!flying || !hubLink.bulkBusy())) {
+        const piece = nextPiece();
+        flying++;
+        sent += piece.length;
+        hubLink.call("relay.data", { id }, { bytes: piece }).then(() => { backlog -= piece.length; }, () => {
+          waiting.length = 0;
+          if (!gone) f.pipe.close();
+        }).then(() => {
+          flying--;
+          sent -= piece.length;
+          flush();
+          if (!flying && !waiting.length) for (const go of idle.splice(0)) go();
+        });
+      }
     }
+    const flushed = () => (flying || waiting.length ? new Promise(resolve => { idle.push(resolve); }) : Promise.resolve());
     f = webLink.framedPipe({
       send(bytes) {
         if (gone) return;
         backlog += bytes.length;
         if (backlog > MAX_BACKLOG) { f.pipe.close(); return; }
         waiting.push(bytes);
-        if (!busy) flushing = flush();
+        flush();
       },
       // Closed from this side: what is queued goes first, then the hub hears.
-      close() { finish(); Promise.resolve(flushing).then(() => hubLink.call("relay.close", { id })).catch(() => {}); },
+      close() { finish(); flushed().then(() => hubLink.call("relay.close", { id })).catch(() => {}); },
       // What waits here for the hub to take it (the link's buffered(): web-link.js bufferedAmount).
-      buffered: () => backlog
+      buffered: () => backlog,
+      // Of that, what was not handed to the hub's link yet.
+      queued: () => Math.max(0, backlog - sent)
     });
     tunnels.set(id, { hub: hubId, input: f.input, end: () => { finish(); f.end(); } });
     try {
@@ -241,9 +250,13 @@ function createWebClient({ WebSocket, keypair, peers: initial = [], name = "Phon
       const t = tunnels.get(params?.id);
       if (!t || t.hub !== from) throw failure("invalidData", "Invalid tunnel");
       if (method === "relay.close") { t.end(); return true; }
-      if (typeof params.data !== "string" || params.data.length > MAX_DATA) throw failure("invalidData", "Invalid tunnel data");
-      let bytes;
-      try { bytes = fromBase64(params.data); } catch { throw failure("invalidData", "Invalid tunnel data"); }
+      // The piece as bytes (protocol.js), or as base64 from a hub that sends it so; no more than a piece either way.
+      let bytes = params.bytes;
+      if (bytes instanceof Uint8Array) { if (bytes.length > PIECE) throw failure("invalidData", "Invalid tunnel data"); }
+      else {
+        if (typeof params.data !== "string" || params.data.length > MAX_DATA) throw failure("invalidData", "Invalid tunnel data");
+        try { bytes = fromBase64(params.data); } catch { throw failure("invalidData", "Invalid tunnel data"); }
+      }
       t.input(bytes);
       return true;
     }
@@ -269,7 +282,7 @@ function createWebClient({ WebSocket, keypair, peers: initial = [], name = "Phon
           if (info) return renamed(peer, info, data);
           if (!isObj(data) || data.id !== peer.id) return settle("wrongNode");
           if (data.protocol !== PROTOCOL) return settle(Number(data.protocol) > PROTOCOL ? "appOutdated" : "nodeOutdated");
-          info = { name: typeof data.name === "string" ? data.name.slice(0, 60) : "", version: typeof data.version === "string" ? data.version.slice(0, 40) : "", relayOnly: data.relayOnly === true, level: Number(data.level) || 1 };
+          info = { name: typeof data.name === "string" ? data.name.slice(0, 60) : "", version: typeof data.version === "string" ? data.version.slice(0, 40) : "", relayOnly: data.relayOnly === true, level: Number(data.level) || 1, wide: data.wide === 1, bytes: data.bytes === 1 };
           return settle("");
         }
         if (!info) return;
@@ -277,6 +290,7 @@ function createWebClient({ WebSocket, keypair, peers: initial = [], name = "Phon
         if (name === "relay.routes") { if (direct) setRoutes(peer.id, data); return; }
         out.emit("event", { node: peer.id, name, data });
       },
+      bytes: () => info?.bytes === true,
       onBinary: data => { if (info) out.emit("binary", { node: peer.id, data }); },
       onClose: (_code, reason) => { settle(reason === "unpaired" ? "unpaired" : "closed"); down(peer.id, link); }
     });
@@ -306,7 +320,7 @@ function createWebClient({ WebSocket, keypair, peers: initial = [], name = "Phon
     out.emit("link", { node: peer.id, up: true });
     emitNodes();
   }
-  const hello = () => ({ id: selfId, name, kind: "mobile", version, protocol: PROTOCOL, level: LEVEL, relay: 0, port: 0 });
+  const hello = () => ({ id: selfId, name, kind: "mobile", version, protocol: PROTOCOL, level: LEVEL, relay: 0, wide: 1, bytes: 1, port: 0 });
   // A node's new name, from a hello on its link that is up (only the name: nothing else changes on a live link).
   function renamed(peer, info, data) {
     const next = isObj(data) && data.id === peer.id && typeof data.name === "string" ? data.name.slice(0, 60) : "";

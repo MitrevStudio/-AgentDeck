@@ -350,7 +350,7 @@ const tools = a => {
 async function main() {
   // ---------- what H holds ----------
   const big = write(path.join(hProject, "build.bin"), random(5 * 1024 * 1024 + 12345));
-  const huge = write(path.join(hProject, "huge.bin"), random(64 * 1024 * 1024));
+  const huge = write(path.join(hProject, "huge.bin"), random(256 * 1024 * 1024));
   const tree = path.join(hProject, "tree");
   write(path.join(tree, "readme.txt"), "a tree to copy");
   write(path.join(tree, "empty.txt"), "");

@@ -41,6 +41,11 @@ const CHUNK = 256 * 1024;              // bytes in one files.read / files.write 
 const COPY_CHUNK = 1024 * 1024;
 const MAX_JOBS = 2, MAX_UPLOADS = 2;   // per peer
 const UPLOAD_IDLE_MS = 10 * 60 * 1000;
+// Pieces of one upload that may be here at once: the one being written and those waiting their turn behind it, in the
+// order they came. The sender need not wait for each answer before it sends the next (one piece a round trip is what
+// made a far computer slow); more than this at once is refused, so an upload holds at most WRITES_AHEAD * CHUNK here.
+// Told in host.info as filesAhead (mesh/serve.js).
+const WRITES_AHEAD = 8;
 const JOB_KEEP_MS = 10 * 60 * 1000;    // a finished job can be asked about this long
 const MAX_SIZE = 2 ** 40;              // an upload's size: a sanity bound, not a quota
 const PART = ".agentdeck-part";
@@ -317,7 +322,8 @@ function createFiles({ home = "", trash = null, notify = () => {}, rm = p => fsp
   }
   const stat = async p => { const file = whole(p?.path); return { path: file, ...(await entry(file)) }; };
 
-  // {path, pos, len, size?, mtime?} -> { data (base64), size, mtime, eof }. With the size and time a first piece
+  // {path, pos, len, size?, mtime?, raw?} -> { data (base64), size, mtime, eof }; with raw: true the piece is `bytes`
+  // (a Buffer) instead of `data`, which a link carries as it is (mesh/protocol.js). With the size and time a first piece
   // answered, a file that is no longer that one is refused (`changed`): its pieces must not be put together.
   async function read(p) {
     const file = whole(p?.path), pos = int(p?.pos, 0, MAX_SIZE), len = int(p?.len, 1, CHUNK);
@@ -331,7 +337,7 @@ function createFiles({ home = "", trash = null, notify = () => {}, rm = p => fsp
       const size = st.size, mtime = Math.round(st.mtimeMs);
       if ((p.size !== undefined && p.size !== size) || (p.mtime !== undefined && p.mtime !== mtime)) fail("changed");
       const buf = pos < size ? await readAt(fh, pos, Math.min(len, size - pos)) : Buffer.alloc(0);
-      return { data: buf.toString("base64"), size, mtime, eof: pos + buf.length >= size };
+      return { ...(p.raw === true ? { bytes: buf } : { data: buf.toString("base64") }), size, mtime, eof: pos + buf.length >= size };
     } catch (e) { return failed(e); } finally { await fh.close().catch(() => {}); }
   }
 
@@ -579,21 +585,28 @@ function createFiles({ home = "", trash = null, notify = () => {}, rm = p => fsp
       if (file) { await fsp.rm(file + PART, { force: true }).catch(() => {}); letGo(file + PART); }
       throw e;
     }
-    const u = { id: crypto.randomUUID(), peer, file, part: file + PART, fh, size, written: 0, busy: Promise.resolve(), writing: false };
+    const u = { id: crypto.randomUUID(), peer, file, part: file + PART, fh, size, written: 0, queued: 0, pending: 0, busy: Promise.resolve(), writing: false };
     uploads.set(u.id, u);
     touch(u);
     return { upload: u.id, path: file };
   }
-  // {upload, pos, data (base64)} -> { written }: the next piece; pos is where the last one ended.
+  // {upload, pos, data (base64) or bytes (a Uint8Array)} -> { written }: the next piece; pos is where the one before it ends - written or
+  // still waiting its turn (at most WRITES_AHEAD are here at once). They are written one at a time, in that order.
   async function write(peer, p) {
     const u = uploadOf(peer, p?.upload);
-    if (typeof p?.data !== "string" || p.data.length > Math.ceil(CHUNK * 4 / 3) + 4) fail("tooBig");
-    const buf = Buffer.from(p.data, "base64");
-    if (u.writing || !buf.length || buf.length > CHUNK || p.pos !== u.written || u.written + buf.length > u.size) fail("invalidData");
+    const raw = p?.bytes instanceof Uint8Array;
+    if (raw ? p.bytes.length > CHUNK : typeof p?.data !== "string" || p.data.length > Math.ceil(CHUNK * 4 / 3) + 4) fail("tooBig");
+    const buf = raw ? Buffer.from(p.bytes.buffer, p.bytes.byteOffset, p.bytes.byteLength) : Buffer.from(p.data, "base64");
+    const pos = u.queued;
+    if (!buf.length || buf.length > CHUNK || p.pos !== pos || pos + buf.length > u.size || u.pending >= WRITES_AHEAD) fail("invalidData");
+    u.queued = pos + buf.length;
+    u.pending++;
     u.writing = true;
-    u.busy = writeAll(u.fh, buf, u.written);
-    try { await u.busy; } catch (e) { await drop(u); return failed(e); } finally { u.writing = false; }
-    u.written += buf.length;
+    // Behind the piece before it; one that failed took the upload with it (drop), and those behind it fail as it did.
+    const run = u.busy.then(() => (uploads.has(u.id) ? writeAll(u.fh, buf, pos) : fail("jobMissing")));
+    u.busy = run.catch(() => {});
+    try { await run; } catch (e) { await drop(u); return failed(e); } finally { u.pending--; u.writing = u.pending > 0; }
+    u.written = pos + buf.length;
     touch(u);
     return { written: u.written };
   }
@@ -631,4 +644,4 @@ function createFiles({ home = "", trash = null, notify = () => {}, rm = p => fsp
   return { list, stat, read, mkdir, rename, remove, copy, job, cancel, begin, write, commit, abort, drop: dropPeer, dispose, hasTrash: Boolean(trash) };
 }
 
-module.exports = { createFiles, writeAll, CHUNK, PAGE, PART, LISTS_KEPT };
+module.exports = { createFiles, writeAll, CHUNK, PAGE, PART, LISTS_KEPT, WRITES_AHEAD };

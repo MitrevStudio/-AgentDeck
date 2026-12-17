@@ -16,9 +16,10 @@
 // link that goes: a request that never reaches the host (once), one whose answer is lost on the way back (lose), one
 // that is answered by nobody (stall); the real link is also closed and made again (phone.stop() / start()).
 //
-// Checked: a multi-megabyte download arrives byte for byte, one piece in flight, with the first piece's size and time
+// Checked: a multi-megabyte download arrives byte for byte, at most 8 pieces in flight, with the first piece's size and time
 // handed back on every later one; a file changed mid-download (same size, another time) stops with `changed` and
-// leaves nothing on the phone; an upload arrives byte for byte, one piece in flight, and never writes over (a taken
+// leaves nothing on the phone; an upload arrives byte for byte, several pieces in flight (one to a computer that does not
+// say it takes more), and never writes over (a taken
 // name gets "name (2)"), an empty one too; an upload whose phone file fails midway, or that is stopped, leaves no
 // `.agentdeck-part` and no file; rename (with "name (2)" offered on `exists`, and declined), copy and move of a tree as
 // jobs, a move to another drive as a copy that removes the source, a move into its own folder changes nothing, a copy
@@ -251,15 +252,15 @@ async function partsIn(dir) {
       assert.equal(r[0].params.size, undefined, "the first piece is asked for without a size");
       assert.ok(r.slice(1).every(c => c.params.size === big.length && c.params.mtime === apk.mtime), "every later piece hands back the first one's size and time");
       assert.deepEqual(r.map(c => c.params.pos), r.map((_, i) => i * CHUNK), "piece after piece, none twice");
-      assert.equal(net.most, 1, "one piece in flight");
-      assert.deepEqual(progress.at(-1), { bytes: big.length, total: big.length });
+      assert.ok(net.most > 1 && net.most <= 8, `several pieces in flight, never more than 8 (${net.most})`);
+      assert.deepEqual(progress.map(p => p.bytes), r.map((_, i) => Math.min(big.length, (i + 1) * CHUNK)), "taken in the file's order, a piece at a time");
       const again = await files.download(entryPath(listing, apk), apk.name);
       assert.equal(again.shown, "app (2).apk", "a name taken in Downloads is the plugin's to number");
       const empty = at("empty.log");
       await fsp.writeFile(empty, "");
       assert.equal((await files.download(empty, "empty.log")).size, 0);
       assert.equal((await fsp.stat(path.join(phoneDir, "Downloads", "empty.log"))).size, 0, "an empty file comes as an empty file");
-      console.log(`ok: ${(big.length / MB).toFixed(1)} MB downloaded byte for byte in ${r.length} pieces, one in flight, size and time handed back`);
+      console.log(`ok: ${(big.length / MB).toFixed(1)} MB downloaded byte for byte in ${r.length} pieces, up to ${net.most} in flight, size and time handed back`);
 
       // ---------- a file that changes while it comes ----------
       // The same size and another time, made from inside the plugin's write - so only the host, told the first size
@@ -309,11 +310,12 @@ async function partsIn(dir) {
       assert.equal(cut, 2);
       assert.ok((await downloaded("resumed.apk")).equals(big), "a download whose link went twice is the file, byte for byte");
       const asked = reads().map(c => c.params.pos);
-      assert.equal(asked.filter(x => x === 2 * CHUNK).length, 2, "the piece that did not reach the computer is asked for again");
-      assert.equal(asked.filter(x => x === 4 * CHUNK).length, 2, "and so is the one whose answer was lost");
-      assert.equal(asked.length, Math.ceil(big.length / CHUNK) + 2, "no other piece is asked for twice");
+      // Which piece each of the two was depends on how many were asked ahead: it and those asked after it are asked again.
+      const twice = new Set(asked.filter((x, i) => asked.indexOf(x) !== i));
+      assert.ok(twice.size >= 2, "the piece that did not reach the computer is asked for again, and so is the one whose answer was lost");
+      assert.ok(asked.every(x => asked.filter(y => y === x).length <= 3) && asked.length <= Math.ceil(big.length / CHUNK) + 16, "only what was under way with them is asked for again");
       assert.ok(reads().slice(1).every(c => c.params.size === big.length && c.params.mtime === apk.mtime), "a piece asked again names the same file");
-      assert.equal(net.most, 1, "one piece in flight, also when one is asked again");
+      assert.ok(net.most <= 8, "never more than 8 pieces in flight, also when some are asked again");
       // The link closed for real and made again, in the middle.
       let dropped = false;
       await files.download(entryPath(listing, apk), "relinked.apk", { onProgress: p => { if (!dropped && p.bytes >= 3 * CHUNK) { dropped = true; phone.stop(); phone.start(); } } });
@@ -393,9 +395,16 @@ async function partsIn(dir) {
       assert.equal(put.path, path.join(up, "photo (2).jpg"), "a taken name is not written over: name (2)");
       assert.ok((await fsp.readFile(put.path)).equals(body), "the upload is the file, byte for byte");
       assert.equal(await fsp.readFile(path.join(up, "photo.jpg"), "utf8"), "the one that was there", "the file that was there is as it was");
-      assert.equal(net.most, 1, "one piece in flight");
-      assert.equal(net.calls.filter(c => c.method === "files.write").length, Math.ceil(body.length / CHUNK));
-      assert.deepEqual(sent.at(-1), { bytes: body.length, total: body.length });
+      assert.ok(net.most > 1 && net.most <= 8, `several pieces in flight, never more than 8 (${net.most})`);
+      assert.deepEqual(net.calls.filter(c => c.method === "files.write").map(c => c.params.pos), sent.map((_, i) => i * CHUNK), "sent in the file's order, none twice");
+      assert.deepEqual(sent.map(p => p.bytes), sent.map((_, i) => Math.min(body.length, (i + 1) * CHUNK)), "counted as the computer answers for them");
+      assert.equal(sent.length, Math.ceil(body.length / CHUNK));
+      // A computer that does not say how many pieces it takes at once (an AgentDeck from before that) is sent one.
+      const older = { ...net, request: (n, m, p, o) => (m === "host.info" ? net.request(n, m, p, o).then(({ filesAhead: _, ...info }) => info) : net.request(n, m, p, o)) };
+      net.reset();
+      const slow = await createRemoteFiles({ provider: older, node: id, plugin }).upload(up, listing.sep, new Blob([body]), "one-by-one.jpg");
+      assert.ok((await fsp.readFile(slow.path)).equals(body));
+      assert.equal(net.most, 1, "one piece in flight to a computer that does not say it takes more");
       assert.equal((await files.upload(up, listing.sep, new Blob([]), "empty.txt")).path, path.join(up, "empty.txt"));
       assert.equal((await fsp.stat(path.join(up, "empty.txt"))).size, 0, "an empty file is begun and committed");
       await assert.rejects(files.upload("", listing.sep, new Blob(["x"]), "x.txt"), code("invalidData"), "nothing goes into the list of the drives");
@@ -414,7 +423,36 @@ async function partsIn(dir) {
       await assert.rejects(files.upload(up, listing.sep, real, "halted.bin", { signal: halt.signal, onProgress: () => halt.abort() }), code("cancelled"));
       assert.equal(fs.existsSync(path.join(up, "halted.bin")), false);
       assert.deepEqual(await partsIn(work), [], "no .agentdeck-part after Stop either");
-      console.log("ok: uploads byte for byte, one piece in flight, never over a file; a failed or stopped one leaves no part");
+      console.log("ok: uploads byte for byte, several pieces in flight and one to an older computer, never over a file; a failed or stopped one leaves no part");
+
+      // ---------- a narrow link: smaller pieces ----------
+      // The pieces pass one behind the other, a whole one in over 200 ms: they get smaller, each still the next bytes
+      // of the file, also when one of them is asked for again.
+      let line = Promise.resolve();
+      const lens = { "files.read": [], "files.write": [] };
+      const narrow = { ...net, request: (n, m, p, o) => {
+        if (!lens[m]) return net.request(n, m, p, o);
+        const bytes = m === "files.read" ? p.len : o.bytes.length;
+        lens[m].push({ pos: p.pos, bytes });
+        const turn = line.then(() => new Promise(resolve => setTimeout(resolve, bytes / CHUNK * 220)));
+        line = turn.catch(() => {});
+        return turn.then(() => net.request(n, m, p, o));
+      } };
+      const thin = crypto.randomBytes(8 * CHUNK + 5);
+      await fsp.writeFile(at("thin.bin"), thin);
+      const thinFiles = createRemoteFiles({ provider: narrow, node: id, plugin });
+      let lostOne = false;
+      await thinFiles.download(at("thin.bin"), "thin.bin", { onProgress: p => { if (!lostOne && p.bytes >= 5 * CHUNK) { lostOne = true; net.once.set("files.read", "offline"); } } });
+      assert.ok((await fsp.readFile(path.join(phoneDir, "Downloads", "thin.bin"))).equals(thin), "a download in pieces of several sizes, one asked again, is the file byte for byte");
+      const thinUp = await thinFiles.upload(up, listing.sep, new Blob([thin]), "thin-up.bin");
+      assert.ok((await fsp.readFile(thinUp.path)).equals(thin), "and so is an upload");
+      for (const m of ["files.read", "files.write"]) {
+        const smallest = Math.min(...lens[m].filter(x => x.pos + x.bytes < thin.length).map(x => x.bytes));
+        assert.equal(lens[m][0].bytes, CHUNK, `${m}: the first piece is a whole one`);
+        assert.ok(smallest <= CHUNK / 2 && smallest >= 32 * 1024, `${m}: then smaller ones, never under 32 KB (${smallest})`);
+      }
+      assert.equal(plugin.breaches.length, 0, "the plugin was handed nothing out of place");
+      console.log("ok: on a narrow link the pieces get smaller, and the file is the same - also with a piece asked again");
 
       // ---------- a link that goes while a file goes ----------
       const writes = () => net.calls.filter(c => c.method === "files.write");
@@ -425,15 +463,19 @@ async function partsIn(dir) {
       let back = await files.upload(up, listing.sep, new Blob([tall]), "unreached.bin", { onProgress: () => { if (++sentPieces === 2) net.once.set("files.write", "offline"); } });
       assert.ok((await fsp.readFile(back.path)).equals(tall), "an upload whose piece did not arrive is the file, byte for byte");
       assert.equal(path.basename(back.path), "unreached.bin");
-      assert.deepEqual(writes().map(c => c.params.pos), [0, 1, 2, 2, 3, 4, 5].map(i => i * CHUNK), "the same piece again, at the same place");
+      // The piece and those sent after it (the computer refused them: not their place yet) go again, one at a time.
+      const again1 = writes().map(c => c.params.pos);
+      assert.ok(again1.filter(x => again1.filter(y => y === x).length === 2).length >= 2 && again1.every(x => again1.filter(y => y === x).length <= 2), "the same piece again, at the same place");
+      assert.deepEqual([...new Set(again1)], [0, 1, 2, 3, 4, 5].map(i => i * CHUNK), "every piece, in the file's order");
       // A piece the computer took while its answer was lost: sent again it is refused there (it is past that place),
       // which the phone takes as "it has it" - written once.
       sentPieces = 0;
       net.reset();
       back = await files.upload(up, listing.sep, new Blob([tall]), "unanswered.bin", { onProgress: () => { if (++sentPieces === 2) net.lose("files.write", "timeout"); } });
       assert.ok((await fsp.readFile(back.path)).equals(tall), "an upload whose answer was lost is the file, byte for byte - no piece twice");
-      assert.deepEqual(writes().map(c => c.params.pos), [0, 1, 2, 2, 3, 4, 5].map(i => i * CHUNK));
-      assert.equal(net.most, 1, "one piece in flight");
+      const again2 = writes().map(c => c.params.pos);
+      assert.ok(again2.length > 6 && again2.every(x => again2.filter(y => y === x).length <= 2), "asked again, no piece more than once");
+      assert.ok(net.most <= 8, "never more than 8 pieces in flight");
       // The commit's answer lost: the file is there under the name it was begun with, once.
       net.reset();
       net.lose("files.commit", "closed");

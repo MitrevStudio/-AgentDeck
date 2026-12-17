@@ -10,7 +10,7 @@ const fsp = fs.promises;
 const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { createFiles, writeAll, CHUNK, PAGE, PART, LISTS_KEPT } = require("../src/host/files");
+const { createFiles, writeAll, CHUNK, PAGE, PART, LISTS_KEPT, WRITES_AHEAD } = require("../src/host/files");
 const { createFileOffers } = require("../src/host/file-offers");
 const { createFileTransfers, goodName } = require("../src/file-transfers");
 const { HostError, MESSAGES } = require("../src/host/errors");
@@ -122,6 +122,9 @@ async function alone(root) {
   await assert.rejects(files.read({ path: at("big.bin"), pos: 0, len: CHUNK + 1 }), code("invalidData"));
   await assert.rejects(files.read({ path: many, pos: 0, len: 10 }), code("notFile"));
   assert.deepEqual({ ...(await files.read({ path: at("big.bin"), pos: big.length, len: 10 })), size: 0, mtime: 0 }, { data: "", size: 0, mtime: 0, eof: true });
+  // Asked for raw, the piece is bytes and not text (a link carries those as they are).
+  const rawPiece = await files.read({ path: at("big.bin"), pos: 3, len: 10, raw: true });
+  assert.ok(Buffer.isBuffer(rawPiece.bytes) && rawPiece.bytes.equals(big.subarray(3, 13)) && rawPiece.data === undefined, "a raw piece is the bytes");
   await fsp.appendFile(at("big.bin"), "more");
   await assert.rejects(files.read({ path: at("big.bin"), pos: CHUNK, len: CHUNK, size: first.size, mtime: first.mtime }), code("changed"));
   console.log("ok: 5 MB read in pieces is the same bytes; a file that changed meanwhile is refused");
@@ -210,10 +213,40 @@ async function alone(root) {
   assert.equal((await files.commit("A", { upload: up.upload })).path, at("b (2).txt"));
   assert.ok((await fsp.readFile(at("b (2).txt"))).equals(body));
   assert.equal(await fsp.readFile(at("b.txt"), "utf8"), "B");
+  // Pieces sent without waiting for each answer: written in the file's order, each only right behind the one before.
+  const several = crypto.randomBytes(CHUNK * 3 + 9);
+  const fast = await files.begin("A", { path: at("fast.bin"), size: several.length });
+  const nextPiece = pos => files.write("A", { upload: fast.upload, pos, data: b64(several.subarray(pos, pos + CHUNK)) });
+  const flying = [0, CHUNK, 2 * CHUNK].map(nextPiece);
+  await assert.rejects(files.commit("A", { upload: fast.upload }), code("invalidData"), "no name while pieces still wait");
+  await assert.rejects(nextPiece(CHUNK), code("invalidData"), "a piece that is not the next one behind those that wait");
+  assert.deepEqual((await Promise.all(flying)).map(x => x.written), [CHUNK, 2 * CHUNK, 3 * CHUNK], "each answers where the file is once it is written");
+  await nextPiece(3 * CHUNK);
+  assert.equal((await files.commit("A", { upload: fast.upload })).path, at("fast.bin"));
+  assert.ok((await fsp.readFile(at("fast.bin"))).equals(several), "the same bytes, in order");
+  // No more than WRITES_AHEAD of them at once: the one too atOnce is refused and takes no place.
+  const tiny = crypto.randomBytes(WRITES_AHEAD + 1);
+  const lim = await files.begin("A", { path: at("lim.bin"), size: tiny.length });
+  const bit = pos => files.write("A", { upload: lim.upload, pos, data: b64(tiny.subarray(pos, pos + 1)) });
+  const atOnce = Array.from({ length: WRITES_AHEAD + 1 }, (_, i) => bit(i).then(() => "taken", e => e.code));
+  assert.deepEqual(await Promise.all(atOnce), [...Array(WRITES_AHEAD).fill("taken"), "invalidData"], "the piece past the limit is refused");
+  await bit(WRITES_AHEAD);
+  await files.commit("A", { upload: lim.upload });
+  assert.ok((await fsp.readFile(at("lim.bin"))).equals(tiny));
+  console.log("ok: pieces of an upload sent together are written in order, only so atOnce at once, and it is named only after the last");
   const short = await files.begin("A", { path: at("short.bin"), size: 100 });
   await files.write("A", { upload: short.upload, pos: 0, data: b64(Buffer.alloc(40)) });
   await assert.rejects(files.commit("A", { upload: short.upload }), code("invalidData"), "a file that is not whole is not named");
   await assert.rejects(files.write("A", { upload: short.upload, pos: 40, data: b64(Buffer.alloc(61)) }), code("invalidData"), "nor one longer than was said");
+  // A piece that came as bytes: the same limits, and the same file.
+  await assert.rejects(files.write("A", { upload: short.upload, pos: 40, bytes: new Uint8Array(CHUNK + 1) }), code("tooBig"), "a piece of bytes is no bigger than one of text");
+  await assert.rejects(files.write("A", { upload: short.upload, pos: 40, bytes: new Uint8Array(61) }), code("invalidData"));
+  await assert.rejects(files.write("A", { upload: short.upload, pos: 40, bytes: "AAAA" }), code("tooBig"), "what is not bytes is not taken for them");
+  const asBytes = await files.begin("B", { path: at("bytes.bin"), size: 7 });
+  await files.write("B", { upload: asBytes.upload, pos: 0, bytes: new Uint8Array([1, 2, 3, 4]) });
+  await files.write("B", { upload: asBytes.upload, pos: 4, data: b64(Buffer.from([5, 6, 7])) });
+  await files.commit("B", { upload: asBytes.upload });
+  assert.ok((await fsp.readFile(at("bytes.bin"))).equals(Buffer.from([1, 2, 3, 4, 5, 6, 7])), "pieces as bytes and as text make one file");
   const other = await files.begin("A", { path: at("other.bin"), size: 5 });
   await assert.rejects(files.begin("A", { path: at("third.bin"), size: 5 }), code("tooManyJobs"));
   await files.drop("A");                                            // the link dropped
@@ -636,10 +669,11 @@ async function queued(root) {
     circle: { stat: async () => folder, list: async () => ({ path: "/endless", sep: "/", entries: [], next: `f${page++ % 3}` }) },
     full: { ...remote, begin: async () => { throw new HostError("diskFull"); } }
   };
-  const links = { call: async (node, method, p) => {
+  // As a link (mesh/protocol.js): the bytes a request carries are its params' `bytes` on the other side.
+  const links = { call: async (node, method, p, opts) => {
     const fn = nodes[node]?.[method.replace(/^files\./, "")];
     if (!fn) throw new HostError("unknownMethod");
-    return fn(p);
+    return fn(opts?.bytes ? { ...p, bytes: opts.bytes } : p);
   } };
   const offers = createFileOffers({ files: local, isPhone: peer => peer === "phone", idleMs: 400 });
   const told = [];
@@ -650,6 +684,99 @@ async function queued(root) {
     return r;
   };
   const sent = async (from, to) => ended(transfers.send({ from, to }).id);
+
+  // ---------- several pieces under way ----------
+  const nearBulk = path.join(root, "near-bulk"), thereBulk = path.join(root, "far-bulk");
+  for (const d of [nearBulk, thereBulk]) await fsp.mkdir(d);
+  // A computer whose requests take a moment, and that counts how many of each are under way at once. says: what its
+  // host.info answers (none: a computer from before filesAhead).
+  const most = {};
+  const counted = (name, says) => {
+    const m = most[name] = { read: 0, write: 0 }, now = { read: 0, write: 0 };
+    const slow = (kind, fn) => async p => {
+      m[kind] = Math.max(m[kind], ++now[kind]);
+      try { await sleep(8); return await fn(p); } finally { now[kind]--; }
+    };
+    return { ...remote, read: slow("read", remote.read), write: slow("write", remote.write), ...(says ? { "host.info": async () => says } : {}) };
+  };
+  Object.assign(nodes, { quick: counted("quick", { files: 1, filesAhead: WRITES_AHEAD }), greedy: counted("greedy", { files: 1, filesAhead: 500 }), old: counted("old"), relayed: counted("relayed", { files: 1, filesAhead: WRITES_AHEAD }),
+    // Half of every piece asked for.
+    halved: { ...remote, read: async p => { const r = await far.read(p); return r.bytes ? { ...r, bytes: r.bytes.subarray(0, CHUNK / 2) } : { ...r, data: b64(Buffer.from(r.data, "base64").subarray(0, CHUNK / 2)) }; } } });
+  links.nodes = () => [{ id: "relayed", via: ["hub"] }, { id: "quick", via: [] }];
+  const bulk = crypto.randomBytes(CHUNK * 20 + 3);
+  await fsp.writeFile(path.join(nearBulk, "bulk.bin"), bulk);
+  await fsp.writeFile(path.join(thereBulk, "bulk-thereBulk.bin"), bulk);
+  // "Several" is a few at least and never more than the limit: how fast the number climbs is the pace's (timers).
+  const several = n => n >= 3 && n <= 8;
+  for (const [node, reads, writes] of [["quick", several, several], ["greedy", several, several], ["old", several, n => n === 1], ["relayed", several, several]]) {
+    const up = await sent({ node: "", path: path.join(nearBulk, "bulk.bin") }, { node, folder: thereBulk });
+    assert.deepEqual([up.state, up.bytes, up.files], ["done", bulk.length, 1], `${node}: the upload`);
+    assert.ok((await fsp.readFile(up.path)).equals(bulk), `${node}: the same bytes thereBulk, in order`);
+    const down = await sent({ node, path: path.join(thereBulk, "bulk-thereBulk.bin") }, { node: "", folder: nearBulk });
+    assert.equal(down.state, "done", `${node}: the download`);
+    assert.ok((await fsp.readFile(down.path)).equals(bulk), `${node}: the same bytes here, in order`);
+    assert.ok(reads(most[node].read) && writes(most[node].write), `${node}: pieces asked for and pieces sent at once: ${most[node].read}, ${most[node].write}`);
+  }
+  const half = await sent({ node: "halved", path: path.join(thereBulk, "bulk-thereBulk.bin") }, { node: "", folder: nearBulk });
+  assert.deepEqual([half.state, half.error, half.failedAt], ["failed", "changed", "from"], "an answer that is not the piece asked for ends the transfer");
+  assert.ok(!(await tree(nearBulk)).some(x => x.endsWith(PART)), "and leaves no unfinished file");
+  console.log("ok: several pieces of a file under way at once, as many as the target takes; also through a relay; one at a time for an older computer's upload");
+
+  // A computer behind a narrow link: its pieces pass one behind the other, a whole one in over 200 ms. The pieces get
+  // smaller, each still the next bytes of the file.
+  const sizes = { read: [], write: [] };
+  let line = Promise.resolve();
+  const through = (kind, bytes, fn) => async p => {
+    const n = bytes(p);
+    sizes[kind].push(n);
+    const turn = line.then(() => sleep(n / CHUNK * 220));
+    line = turn.catch(() => {});
+    await turn;
+    return fn(p);
+  };
+  nodes.narrow = { ...remote, read: through("read", p => p.len, remote.read), write: through("write", p => p.bytes.length, remote.write), "host.info": async () => ({ files: 1, filesAhead: WRITES_AHEAD }) };
+  const thin = crypto.randomBytes(CHUNK * 16 + 5);
+  await fsp.writeFile(path.join(nearBulk, "thin.bin"), thin);
+  await fsp.writeFile(path.join(thereBulk, "thin-there.bin"), thin);
+  const thinUp = await sent({ node: "", path: path.join(nearBulk, "thin.bin") }, { node: "narrow", folder: thereBulk });
+  assert.equal(thinUp.state, "done", "narrow: the upload");
+  assert.ok((await fsp.readFile(thinUp.path)).equals(thin), "narrow: the same bytes there, whatever the pieces' sizes");
+  const thinDown = await sent({ node: "narrow", path: path.join(thereBulk, "thin-there.bin") }, { node: "", folder: nearBulk });
+  assert.equal(thinDown.state, "done", "narrow: the download");
+  assert.ok((await fsp.readFile(thinDown.path)).equals(thin), "narrow: the same bytes here");
+  for (const kind of ["read", "write"]) {
+    assert.equal(sizes[kind][0], CHUNK, `narrow: the first ${kind} is a whole piece`);
+    assert.ok(Math.min(...sizes[kind].slice(0, -1)) <= CHUNK / 2 && Math.min(...sizes[kind].slice(0, -1)) >= 32 * 1024, `narrow: then smaller ones, never under 32 KB (${Math.min(...sizes[kind].slice(0, -1))})`);
+    assert.equal(sizes[kind].reduce((a, b) => a + b, 0), thin.length, `narrow: every byte in one ${kind}, none twice`);
+  }
+  console.log("ok: on a narrow link the pieces get smaller, and the file is the same");
+
+  // An older computer takes one piece at a time: with nothing sent ahead there is no telling a narrow link from a
+  // late answer, and no way back to whole pieces - so its pieces stay whole, however often an answer is late.
+  const lone = [];
+  let nth = 0;
+  nodes.loneLate = { ...remote, write: async p => { lone.push(p.bytes.length); await sleep(++nth % 3 ? 15 : 450); return remote.write(p); } };
+  const loneUp = await sent({ node: "", path: path.join(nearBulk, "thin.bin") }, { node: "loneLate", folder: thereBulk });
+  assert.equal(loneUp.state, "done", "one at a time: the upload");
+  assert.ok((await fsp.readFile(loneUp.path)).equals(thin));
+  assert.ok(lone.slice(0, -1).every(n => n === CHUNK), `one at a time: late answers do not make the pieces smaller (${Math.min(...lone.slice(0, -1))})`);
+  // A folder whose first file is a small one: its only piece answers sooner than a whole piece can. It says nothing
+  // of the link's pace, and the big file after it still goes several pieces at once.
+  const mixHere = path.join(nearBulk, "mix"), mixThere = path.join(thereBulk, "mix-there");
+  for (const d of [mixHere, mixThere]) { await fsp.mkdir(d); await fsp.writeFile(path.join(d, "a-small.txt"), "x".repeat(2000)); await fsp.writeFile(path.join(d, "b-big.bin"), bulk); }
+  const under = { read: 0, write: 0 }, top = { read: 0, write: 0 };
+  const sized = (kind, bytes, fn) => async p => {
+    top[kind] = Math.max(top[kind], ++under[kind]);
+    // Taken in the order it came, answered after the time its size takes.
+    try { const r = fn(p); r.catch(() => {}); await sleep(4 + bytes(p) / CHUNK * 70); return await r; } finally { under[kind]--; }
+  };
+  nodes.mixed = { ...remote, read: sized("read", p => p.len, remote.read), write: sized("write", p => p.bytes.length, remote.write), "host.info": async () => ({ files: 1, filesAhead: WRITES_AHEAD }) };
+  const mixUp = await sent({ node: "", path: mixHere }, { node: "mixed", folder: thereBulk });
+  assert.deepEqual([mixUp.state, mixUp.files], ["done", 2], `a folder: the upload (${mixUp.error} ${mixUp.message} at ${mixUp.failedAt})`);
+  const mixDown = await sent({ node: "mixed", path: mixThere }, { node: "", folder: nearBulk });
+  assert.deepEqual([mixDown.state, mixDown.files], ["done", 2], "a folder: the download");
+  assert.ok(top.write >= 3 && top.read >= 3, `after a small file the big one still goes several pieces at once (${top.read} read, ${top.write} written)`);
+  console.log("ok: one at a time keeps whole pieces; a small file first does not slow the big one after it");
 
   // ---------- names another computer lists ----------
   for (const name of ["NUL", "nul.txt", "Com1", "con.tar.gz", "lpt9.log", "AUX"]) assert.deepEqual([goodName(name, "\\"), goodName(name, "/")], [false, true], name);

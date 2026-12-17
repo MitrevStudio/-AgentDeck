@@ -73,7 +73,7 @@ function createLinks({ dir, defaultName, kind, version, api, log = () => {}, dis
     discoverable: identity.settings.discoverable, proxy: identity.settings.proxy, code: peers.code(), pairFailures: guard.stats() });
   // relayOnly: this node serves no api (its installer set none); peers use it to skip resource fetches and to label it.
   // web: 1 - this node takes web links and passes relay.open's `web` on (relay.js marks its routes so).
-  const hello = () => ({ id: identity.id, name: identity.settings.name, kind, version, protocol: PROTOCOL, level: LEVEL, relay: 1, relayOnly, web: 1, port: server?.port() || 0 });
+  const hello = () => ({ id: identity.id, name: identity.settings.name, kind, version, protocol: PROTOCOL, level: LEVEL, relay: 1, relayOnly, web: 1, wide: 1, bytes: 1, port: server?.port() || 0 });
   // The kind a peer is shown and served as: what it says, except that "mobile" is what was paired, never what is said.
   const kindOf = (p, info) => (p.kind === "mobile" || info?.kind === "mobile" ? p.kind : info?.kind || p.kind);
 
@@ -156,6 +156,8 @@ function createLinks({ dir, defaultName, kind, version, api, log = () => {}, dis
         if (peers.get(id)?.control !== true) throw new HostError("relayOnly", "This node may relay but not control this computer.");
         return api(method, params, { id, name: info?.name || peer.name, kind: kindOf(peer, info) });
       },
+      // Bytes go to it as bytes once its hello said it takes them (protocol.js).
+      bytes: () => info?.bytes === 1,
       onBinary: data => {
         if (!info) return;
         if (!stillPaired()) return void unpaired();

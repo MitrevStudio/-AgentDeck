@@ -6,7 +6,11 @@
 // files.read written here with this side's files.begin/write/commit, and an upload the other way round - one rule for
 // "name (2)" and for the unfinished file (it carries .agentdeck-part until it is whole), whichever way a file goes.
 //
-// One transfer runs at a time, and one request of it is under way at a time: the link also carries the terminals.
+// One transfer runs at a time. Its pieces do not wait a round trip each: up to AHEAD of them are asked for at once
+// and written in the order of the file, as many at once as the target says it takes (host.info filesAhead; a computer
+// from before that takes one, and its file goes a piece a round trip as it did). How many are under way follows the
+// link (pacer below), through a relay too: a tunnel that passes on little per round trip (an older relay,
+// mesh/relay.js) answers late, and the number stays low.
 // A file is read with the size and time it was listed with, so one that changes meanwhile stops the transfer
 // ("changed") instead of being put together from two versions. Stop finishes the piece under way, removes the
 // unfinished file and keeps what already arrived. Nothing is ever written over.
@@ -39,12 +43,62 @@ const crypto = require("node:crypto");
 const { HostError } = require("./host/errors");
 
 const CHUNK = 256 * 1024;        // a files.read / files.write piece (host/files.js CHUNK)
+const AHEAD = 8;                 // pieces of a file under way at once, at most (host/files.js WRITES_AHEAD is what a target takes)
+// How many pieces are under way now, of at most `max`: one to begin with, one more for every piece another computer
+// answered about as fast as its fastest so far, one fewer once an answer took half as long again, and half as many
+// once it took much longer than that. On a link
+// that is only far, an answer takes a round trip however many are under way, and the number climbs to max. On one
+// that is narrow they come one behind the other, the last of them late: the number stays where the pieces under way
+// are about what the link carries in the time of one - else megabytes of a file would stand between a keystroke and
+// its echo on the same link, and a piece could wait out its request's time. took(ms, sentAt): one answer's time, and
+// how many pieces were under way when its piece was sent, itself among them.
+// On a narrow link where a whole piece alone takes long (PIECE_SLOW_MS) the pieces themselves get smaller, down to
+// PIECE_MIN: a keystroke on the same link waits for the piece that is going, however the link orders the rest
+// (mesh/protocol.js), and a quarter of a megabyte is over a second of a slow link. size(): bytes of the next piece.
+function pacer(max) {
+  let depth = 1, size = CHUNK, slow = 0, sized = 0;
+  const bests = new Map(); // side -> its fastest answer for a whole piece of this size
+  const resized = () => { sized++; bests.clear(); slow = 0; };
+  return {
+    depth: () => depth,
+    size: () => size,
+    // What a piece sent now hands back with its answer's time: an answer for a piece of another size than the pieces
+    // are now says nothing about these.
+    sized: () => sized,
+    // side: whose answer it is, where two links are paced together (a file from one computer to another): each is
+    // compared with its own fastest. Only whole pieces are told: a file's short last piece, or a small file's only
+    // one, answers sooner than a whole piece can and would make every whole one look late.
+    took(ms, sentAt = depth, of = sized, side = "") {
+      if (of !== sized) return;
+      const best = Math.min(bests.get(side) ?? Infinity, ms);
+      bests.set(side, best);
+      const late = ms > 1.5 * best + PACE_SLACK_MS;
+      // Narrow, and a piece takes long to pass: an answer is later than the fastest one by about the time the pieces
+      // sent before it take the link, whatever the round trip is. Not once (that may be chance; and a link that
+      // carried four at once is not narrow): smaller pieces then, and the pace learnt again for them.
+      // Not where fewer than three may be under way (a computer that takes one piece at a time): the way back to
+      // whole pieces is a link that carries three at once, and there it would never be found.
+      if (max >= 3 && late && (ms - best) / Math.max(1, sentAt - 1) > PIECE_SLOW_MS && size > PIECE_MIN && ++slow >= 2) { size >>= 1; resized(); depth = 1; return; }
+      if (ms > 2.5 * best + PACE_SLACK_MS) depth = Math.max(1, depth >> 1);
+      else if (late) depth = Math.max(1, depth - 1);
+      else if (ms <= 1.25 * best + PACE_SLACK_MS && depth < max) {
+        // Wide after all (the link changed): whole pieces again.
+        if (depth >= 3 && size < CHUNK) { size <<= 1; resized(); depth--; } else if (++depth >= Math.min(4, max)) slow = 0;
+      }
+    }
+  };
+}
+const PACE_SLACK_MS = 20;        // what an answer may take longer for no reason (a timer, a busy moment)
+const PIECE_SLOW_MS = 150;       // a piece that takes the link longer than this is too big for it
+const PIECE_MIN = 32 * 1024;     // the smallest piece
 const CHANGE_MS = 200;
 const JOB_POLL_MS = 500;         // a copy's progress is asked, not pushed (docs/FILES.md 3.2)
 const MAX_DEPTH = 64;            // folders inside folders, in one transfer
 const MAX_ENTRIES = 200000;      // files and folders listed for one transfer (each is remembered until it is sent)
 const ROWS_KEPT = 50;            // finished rows the queue keeps
-const TIMEOUT_MS = { delete: 120000, cancel: 120000 }; // the rest: the link's own 30 s
+// read, write: several pieces are under way at once, and the time of each runs while it waits behind the others on
+// a link that slowed down - the pace follows only once answers come, and nothing is asked again here.
+const TIMEOUT_MS = { delete: 120000, cancel: 120000, read: 120000, write: 120000 }; // the rest: the link's own 30 s
 // Each request of host/files.js, called on this computer's own instance as the peer "".
 const LOCAL = {
   list: (f, p) => f.list(p), stat: (f, p) => f.stat(p), read: (f, p) => f.read(p), mkdir: (f, p) => f.mkdir(p),
@@ -55,13 +109,20 @@ const LOCAL = {
 // at: the side whose answer was not one ("from" | "to"), for the row's failedAt.
 const fail = (code, at = "") => { throw Object.assign(new HostError(code), at ? { failedAt: at } : {}); };
 // One side's requests, with every failure of theirs marked as that side's.
-const marked = (s, at) => ({ call: async (method, p) => {
-  try { return await s.call(method, p); } catch (e) {
+const marked = (s, at) => ({ call: async (method, p, bytes) => {
+  try { return await s.call(method, p, bytes); } catch (e) {
     if (e !== null && typeof e === "object" && !e.failedAt) e.failedAt = at;
     throw e;
   }
 } });
 const isObj = v => v !== null && typeof v === "object" && !Array.isArray(v);
+// The bytes of a piece that files.read answered: as bytes (asked with raw: true of a computer that knows it, carried
+// as they are: mesh/protocol.js), or as base64 from one that does not. -> a Buffer, null when it is no piece.
+function pieceOf(piece) {
+  if (!isObj(piece)) return null;
+  if (piece.bytes instanceof Uint8Array) return Buffer.from(piece.bytes.buffer, piece.bytes.byteOffset, piece.bytes.byteLength);
+  return typeof piece.data === "string" ? Buffer.from(piece.data, "base64") : null;
+}
 // A row that has not ended: it is not cleared, and Stop applies to it.
 const LIVE = new Set(["queued", "running", "waiting", "noAnswer"]);
 // An offer's state (host/file-offers.js) as its row's: noAnswer is still waiting, only the words differ.
@@ -82,8 +143,9 @@ function createFileTransfers({ links, local, offers = null, nameOf = () => "", o
   let running = null, disposed = false, changeTimer = null;
 
   function side(node) {
-    if (!node) return { call: async (method, p) => (LOCAL[method] ? LOCAL[method](local, p) : fail("unknownMethod")) };
-    return { call: (method, p) => links.call(node, `files.${method}`, p, TIMEOUT_MS[method] ? { timeout: TIMEOUT_MS[method] } : undefined) };
+    // bytes: what the request carries (a piece to write): to another computer as the link carries bytes.
+    if (!node) return { call: async (method, p, bytes) => (LOCAL[method] ? LOCAL[method](local, bytes ? { ...p, bytes } : p) : fail("unknownMethod")) };
+    return { call: (method, p, bytes) => links.call(node, `files.${method}`, p, TIMEOUT_MS[method] || bytes ? { ...(TIMEOUT_MS[method] ? { timeout: TIMEOUT_MS[method] } : {}), ...(bytes ? { bytes } : {}) } : undefined) };
   }
 
   // ---------- the queue as the window sees it ----------
@@ -118,23 +180,48 @@ function createFileTransfers({ links, local, offers = null, nameOf = () => "", o
   const offline = e => (e?.code === "closed" ? Object.assign(new HostError("offline"), { failedAt: e.failedAt }) : e);
   const newRow = (kind, from, to, name) => ({ id: crypto.randomUUID(), kind, move: false, name, state: "queued", error: "", message: "", failedAt: "", from, to, path: "", bytes: 0, total: 0, files: 0, count: 0, skipped: 0, current: "", stopping: false });
 
+  // How many pieces of this transfer's files may be under way at once. One for a target that does not say it takes
+  // more (asked of it: host.info filesAhead); this computer's own side takes AHEAD. Reading ahead is asked of any computer: files.read keeps nothing between requests.
+  async function aheadOf(r) {
+    if (!r.to.node) return AHEAD;
+    const info = await links.call(r.to.node, "host.info").catch(() => null);
+    const takes = isObj(info) && Number.isInteger(info.filesAhead) ? info.filesAhead : 1;
+    return Math.max(1, Math.min(AHEAD, takes));
+  }
+
   // ---------- one file ----------
   // src: { path, size, mtime } on side S; into: the path it is to have on side D (or "name (2)" there).
+  // r.pace.depth() pieces are under way at once (pacer above): asked of S ahead of the one being written, and sent to D without waiting
+  // for the answer to the one before - in the file's order both ways, which the link keeps. Each piece asked for is
+  // exactly the next piece (pace.size() bytes, CHUNK at most) of the size the file was listed with, and an answer that is not that many bytes ends the
+  // transfer. The bytes count as moved once D has answered for them. When anything fails, or on Stop, what is under
+  // way is let finish (its answers are nobody's) before the unfinished file is taken back.
   async function sendFile(r, S, D, src, into) {
     const { upload, path: target } = await D.call("begin", { path: into, size: src.size });
     let done = false;
     try {
-      for (let pos = 0; pos < src.size;) {
-        if (r.stopping) fail("stopped");
-        const piece = await S.call("read", { path: src.path, pos, len: Math.min(CHUNK, src.size - pos), size: src.size, mtime: src.mtime });
-        // What the other side answered is checked, not trusted: a piece that is not one ends the transfer.
-        const bytes = isObj(piece) && typeof piece.data === "string" ? Buffer.byteLength(piece.data, "base64") : 0;
-        if (!bytes || pos + bytes > src.size) fail("changed", "from");
-        await D.call("write", { upload, pos, data: piece.data });
-        pos += bytes;
-        r.bytes += bytes;
-        changed();
-      }
+      const reads = [], writes = [];
+      const quiet = p => { p.catch(() => {}); return p; };
+      // Another computer's answer, timed for the pace; this computer's own says nothing about a link.
+      const paced = (node, p, at, len, side) => { if (!node || len !== r.pace.size()) return p; const from = Date.now(), of = r.pace.sized(); return p.then(v => { r.pace.took(Date.now() - from, at, of, side); return v; }); };
+      try {
+        for (let pos = 0, next = 0; pos < src.size;) {
+          if (r.stopping) fail("stopped");
+          while (reads.length < r.pace.depth() && next < src.size) {
+            const len = Math.min(r.pace.size(), src.size - next);
+            reads.push({ len, got: quiet(paced(r.from.node, S.call("read", { path: src.path, pos: next, len, size: src.size, mtime: src.mtime, raw: true }), reads.length + 1, len, "from")) });
+            next += len;
+          }
+          const { len, got } = reads.shift(), piece = await got;
+          // What the other side answered is checked, not trusted: a piece that is not one ends the transfer.
+          const buf = pieceOf(piece), bytes = buf ? buf.length : 0;
+          if (bytes !== len) fail("changed", "from");
+          while (writes.length >= r.pace.depth()) await writes.shift();
+          writes.push(quiet(paced(r.to.node, D.call("write", { upload, pos }, buf), writes.length + 1, bytes, "to").then(() => { r.bytes += bytes; changed(); })));
+          pos += bytes;
+        }
+        while (writes.length) await writes.shift();
+      } finally { await Promise.allSettled([...reads.map(x => x.got), ...writes]); }
       const out = await D.call("commit", { upload });
       done = true;
       r.files++;
@@ -181,6 +268,7 @@ function createFileTransfers({ links, local, offers = null, nameOf = () => "", o
   async function runTransfer(r) {
     const S = marked(side(r.from.node), "from"), D = marked(side(r.to.node), "to");
     r.listed = 0;
+    r.pace = pacer(await aheadOf(r));
     // The target folder, and its computer's separator: asked of it, as the window's word is not enough.
     const into = await D.call("list", { path: r.to.folder, limit: 1 });
     if (!isObj(into) || typeof into.sep !== "string" || typeof into.path !== "string") fail("invalidData", "to");
@@ -285,8 +373,8 @@ function createFileTransfers({ links, local, offers = null, nameOf = () => "", o
     if (st.size > max) fail("tooBig");
     const parts = [];
     for (let pos = 0; pos < st.size;) {
-      const piece = await S.call("read", { path: file, pos, len: Math.min(CHUNK, st.size - pos), size: st.size, mtime: st.mtime });
-      const buf = isObj(piece) && typeof piece.data === "string" ? Buffer.from(piece.data, "base64") : Buffer.alloc(0);
+      const piece = await S.call("read", { path: file, pos, len: Math.min(CHUNK, st.size - pos), size: st.size, mtime: st.mtime, raw: true });
+      const buf = pieceOf(piece) || Buffer.alloc(0);
       if (!buf.length || pos + buf.length > st.size) fail("changed");
       if (write) await write(buf); else parts.push(buf);
       pos += buf.length;

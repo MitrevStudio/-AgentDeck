@@ -91,6 +91,8 @@ function framedPipe(io) {
     },
     // Bytes waiting to go out, as far as the stream can say (a relay tunnel's: what it passes on to; otherwise 0).
     buffered: () => Number(io.buffered?.()) || 0,
+    // Of those, what the stream has not handed on yet (a tunnel that tells them apart; otherwise all of them).
+    queued: () => Number((io.queued || io.buffered)?.()) || 0,
     close() { if (closed) return; io.close(); gone(); }
   };
   function input(chunk) {
@@ -209,6 +211,8 @@ function createSocket(pipe, { send: out, recv: inn }, { wrapBinary = b => b } = 
     get readyState() { return state; },
     // What the pipe below has waiting to go out (protocol.js buffered: a sender of much output holds back).
     get bufferedAmount() { return state === OPEN ? pipe.buffered?.() || 0 : 0; },
+    // Of that, what has not left this side yet (protocol.js: the bulk waits while this is much).
+    get queuedAmount() { return state === OPEN ? (pipe.queued || pipe.buffered)?.() || 0 : 0; },
     on(name, fn) { ev.on(name, fn); return socket; },
     once(name, fn) { ev.once(name, fn); return socket; },
     off(name, fn) { ev.off(name, fn); return socket; },
