@@ -20,14 +20,25 @@ const MAX_LEAF_TUNNELS = 32;
 // are not affected.
 const MAX_WEB_BUFFER = 32 * 1024 * 1024;
 const MAX_WEB_BUFFER_VIA = 48 * 1024 * 1024;
-// A tunnel's bytes go to the next hop as relay.data requests of PIECE each, at most AHEAD of them unanswered at once
-// (one at a time made every 32 KB wait a round trip: 0.5 MB/s through a relay 60 ms away). A hop answers a piece once
-// it took it: written on towards the tunnel's end, or - towards the node that opened it - once its reader has room
-// (HELD_MAX waiting to be read is a hop that never answered: the tunnel goes). So a slow leg slows the sender down
-// and nothing piles up in between. An older node sends one piece at a time and answers at once: both still work.
+// A tunnel's bytes go to the next hop as relay.data requests of PIECE each (the piece as bytes to a hop that takes
+// them so, as base64 to one from before that: protocol.js), at most AHEAD_WIDE of them unanswered at
+// once (one at a time made every 32 KB wait a round trip: 0.5 MB/s through a relay 60 ms away; 8 made it 256 KB a
+// round trip, 1.2 MB/s of a file through a relay 130 ms away). A hop answers a piece once it took it: written on
+// towards the tunnel's end, or - towards the node that opened it - once its reader has room. So a slow leg slows the
+// sender down and nothing piles up in between.
+// What a hop holds for a neighbour is bounded whatever that neighbour does: a tunnel with more than HELD_MAX waiting,
+// in either direction, is one whose sender does not wait for its answers, and goes; so does one that takes what all
+// of that neighbour's tunnels hold here past HELD_MAX_VIA. A sender that keeps the rules never gets there: a tunnel
+// may always have AHEAD pieces under way, and more than that only while all the tunnels to that neighbour together
+// have fewer than AHEAD_BUDGET (128 tunnels of 8 pieces and the budget are 40 MB).
+// To a neighbour from before this (its hello does not say `wide: 1`, protocol.js) it is AHEAD still: that one closes a tunnel with 1 MB
+// waiting. An even older one sends one piece at a time and answers at once. All of them still work.
 const PIECE = 32768;
 const AHEAD = 8;
-const HELD_MAX = 1024 * 1024;
+const AHEAD_WIDE = 64;
+const AHEAD_BUDGET = 256;
+const HELD_MAX = 2 * AHEAD_WIDE * PIECE;
+const HELD_MAX_VIA = 48 * 1024 * 1024;
 // neighbors() / leaves(): Map peer id -> its link entry (links.js). acceptWeb(io, via, origin) -> { input(bytes),
 // end() }: io = { send(bytes), close() } is the tunnel's way back; via: the neighbour it came through; origin: the node
 // that opened it, as that neighbour says (relay.open `from`; the neighbour itself when it says nothing).
@@ -40,8 +51,19 @@ function createRelay({ self, neighbors, leaves = () => new Map(), changed, accep
   // connections all come from 127.0.0.1, and pairing tries are counted by where they came from (sourceOf).
   const tunnelPorts = new Map();
   let routes = new Map(), signature = "";
+  const flyingTo = new Map(); // peer id -> the pieces sent to it and not answered yet, of all its tunnels
   const key = (peer, id) => `${peer}:${id}`;
   const linkOf = peer => neighbors().get(peer) || leaves().get(peer);
+  // How many pieces of one tunnel `peer` takes unanswered.
+  const widthOf = peer => (linkOf(peer)?.info?.wide === 1 ? AHEAD_WIDE : AHEAD);
+  // What waits here of the tunnel `k`, of what its neighbour sent: to be read (a tunnel opened from here), or to be
+  // written on.
+  const heldOf = (k, stream) => (inputs.has(k) ? stream.readableLength : stream.writableLength);
+  function heldVia(peer) {
+    let n = 0;
+    for (const [k, s] of channels) if (k.startsWith(`${peer}:`)) n += heldOf(k, s);
+    return n;
+  }
   function refresh() {
     const next = new Map();
     const choose = r => {
@@ -83,21 +105,32 @@ function createRelay({ self, neighbors, leaves = () => new Map(), changed, accep
     return stream;
   }
   // -> feed(chunk): resolves once all of the chunk is on its way to `peer` as pieces of the tunnel `id` (at once
-  // while fewer than AHEAD are unanswered). Called for one chunk at a time. A piece that fails: fail().
+  // while fewer than AHEAD are unanswered; beyond that while the peer takes more of one tunnel and of all of them,
+  // above). Called for one chunk at a time. A piece that fails: fail().
   function feeder(peer, id, fail) {
     let flying = 0, room = null;
+    // A hop's link that has pieces waiting their turn (protocol.js bulkBusy) is narrower than what is sent on it:
+    // no more of this tunnel's are added than the one under way, so what stands in front of a keystroke inside the
+    // tunnel is a few pieces and not the megabytes sent ahead.
+    const busy = () => Boolean(linkOf(peer)?.link.bulkBusy?.());
+    const may = () => !flying || (!busy() && (flying < AHEAD || (flying < widthOf(peer) && (flyingTo.get(peer) || 0) < AHEAD_BUDGET)));
+    const answered = () => {
+      flying--;
+      const all = (flyingTo.get(peer) || 1) - 1;
+      if (all) flyingTo.set(peer, all); else flyingTo.delete(peer);
+      const go = room;
+      room = null;
+      go?.();
+    };
     return async chunk => {
       for (let i = 0; i < chunk.length; i += PIECE) {
-        if (flying >= AHEAD) await new Promise(resolve => { room = resolve; });
+        // Waited for only with a piece of this tunnel's own under way: that one's answer wakes this, or the link's room.
+        while (!may()) await new Promise(resolve => { room = resolve; if (busy()) linkOf(peer).link.bulkRoom().then(resolve); });
         const link = linkOf(peer)?.link;
         if (!link) throw new Error("Relay unavailable");
         flying++;
-        link.call("relay.data", { id, data: chunk.subarray(i, i + PIECE).toString("base64") }).then(() => {
-          flying--;
-          const go = room;
-          room = null;
-          go?.();
-        }, fail);
+        flyingTo.set(peer, (flyingTo.get(peer) || 0) + 1);
+        link.call("relay.data", { id }, { bytes: chunk.subarray(i, i + PIECE) }).then(answered, e => { answered(); fail(e); });
       }
     };
   }
@@ -192,12 +225,14 @@ function createRelay({ self, neighbors, leaves = () => new Map(), changed, accep
     }
     const stream = channels.get(k);
     if (method === "relay.close") { channels.delete(k); inputs.delete(k); stream?.destroy(); return true; }
-    if (method !== "relay.data" || !stream || typeof p.data !== "string" || p.data.length > 43692) throw new Error("Invalid tunnel data");
-    const bytes = Buffer.from(p.data, "base64");
+    // The piece as bytes (protocol.js), or as base64 from a neighbour that sends it so: no more than PIECE either way.
+    const raw = p.bytes instanceof Uint8Array;
+    if (method !== "relay.data" || !stream || (raw ? p.bytes.length > PIECE : typeof p.data !== "string" || p.data.length > 43692)) throw new Error("Invalid tunnel data");
+    const bytes = raw ? Buffer.from(p.bytes.buffer, p.bytes.byteOffset, p.bytes.byteLength) : Buffer.from(p.data, "base64");
+    if (heldOf(k, stream) + bytes.length > HELD_MAX || heldVia(peer) + bytes.length > HELD_MAX_VIA) { stream.destroy(); throw new Error("Relay buffer limit"); }
     // Outgoing virtual sockets receive bytes through their readable side; answered once that side has room.
     const room = inputs.get(k);
     if (room) {
-      if (stream.readableLength + bytes.length > HELD_MAX) { stream.destroy(); throw new Error("Relay buffer limit"); }
       if (!stream.push(bytes) && !stream.destroyed) await room();
     } else await new Promise((resolve, reject) => stream.write(bytes, e => e ? reject(e) : resolve()));
     return true;

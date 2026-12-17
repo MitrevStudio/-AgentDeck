@@ -43,7 +43,7 @@ const node = (name, { kind = "desktop", relayOnly = false, listen = "127.0.0.1",
   fs.mkdirSync(path.join(root, name), { recursive: true });
   fs.writeFileSync(path.join(root, name, "node.json"), JSON.stringify({ port: 0 }));
   const links = createLinks({ dir: path.join(root, name), defaultName: name, kind, version: "test", relayOnly, listen, discover: false,
-    api: (method, params, peer) => { calls.push([method, peer.id]); return { answered: `${name}:${method}` }; } });
+    api: (method, params, peer) => { calls.push([method, peer.id]); links.lastParams = params; return { answered: `${name}:${method}` }; } });
   links.calls = calls;
   all.push(links);
   return links;
@@ -413,6 +413,210 @@ const invitePhone = async (n, phone) => {
     assert.ok(!w3.ended && !w5.ended, "another neighbour's tunnels are not affected");
     relay.stop();
 
+    // ================= 5b: a tunnel's pieces - how many are sent ahead, and what a neighbour can make a hop hold =================
+    {
+      const PIECE = 32768, MBYTE = 1024 * 1024;
+      const O2 = "d".repeat(64), O3 = "e".repeat(64), BAD = "f".repeat(64), GOOD = "1".repeat(64);
+      // A neighbour that counts the pieces of each tunnel it is sent and answers none of them.
+      // wide: what its hello said of its tunnels. The level is another matter: a build with a higher level and no
+      // wider tunnels is sent 8 like any older one.
+      const silent = (wide, level = 2) => {
+        const n = { opened: [], pieces: new Map(), info: { name: "n", relay: 1, web: 1, level, ...(wide ? { wide: 1 } : {}) } };
+        n.link = { notify() {}, call: (m, p) => {
+          if (m === "relay.open") n.opened.push(p.id);
+          if (m !== "relay.data") return Promise.resolve(true);
+          n.pieces.set(p.id, (n.pieces.get(p.id) || 0) + 1);
+          return new Promise(() => {});
+        } };
+        return n;
+      };
+      const older = silent(false, 4), newer = silent(true), bad = silent(true), good = silent(true);
+      const all = new Map([[O2, older], [O3, newer], [BAD, bad], [GOOD, good]]);
+      const hop = createRelay({ self: () => ({ id: selfId, port: 0 }), neighbors: () => all, changed() {} });
+      const tunnelTo = async (id, n) => { const t = await hop.open([selfId, id]); t.on("error", () => {}); return { t, id: n.opened.at(-1) }; };
+      const blob = Buffer.alloc(8 * MBYTE);
+      // Sent ahead: 8 pieces to a neighbour from before the wider tunnel (it closes a tunnel with 1 MB waiting), 64 to one that says it takes them.
+      const toOld = await tunnelTo(O2, older);
+      toOld.t.write(blob);
+      const first = await tunnelTo(O3, newer);
+      first.t.write(blob);
+      await sleep(100);
+      assert.equal(older.pieces.get(toOld.id), 8, "an older neighbour is sent 8 pieces of a tunnel ahead, as before");
+      assert.equal(newer.pieces.get(first.id), 64, "a neighbour that takes the wider tunnel is sent 64");
+      // All of one neighbour's tunnels have a budget between them beyond their own 8: the fifth busy one stays at 8.
+      const more = [];
+      for (let i = 0; i < 4; i++) { const x = await tunnelTo(O3, newer); x.t.write(blob); more.push(x); }
+      await sleep(100);
+      const sentTo = [first, ...more].map(x => newer.pieces.get(x.id));
+      assert.deepEqual(sentTo, [64, 64, 64, 64, 8], "what goes ahead to one neighbour is bounded over all its tunnels, and every tunnel keeps its 8");
+      // A neighbour that sends without waiting for its answers. Towards the node that opened the tunnel (nobody
+      // reads it here): the tunnel goes once more than HELD_MAX (4 MB) waits.
+      const data = Buffer.alloc(PIECE).toString("base64");
+      const flood = async (from, id, mb) => {
+        // -> what was refused, and why (a piece that is held is not answered, or answered without a word).
+        const refused = [];
+        for (let i = 0; i < mb * MBYTE / PIECE; i++) hop.request(from, "relay.data", { id, data }).catch(e => refused.push(e.message));
+        await sleep(50);
+        return refused;
+      };
+      const back = await tunnelTo(BAD, bad);
+      assert.deepEqual(await flood(BAD, back.id, 3), [], "pieces sent ahead are held");
+      assert.ok((await flood(BAD, back.id, 2)).includes("Relay buffer limit"), "a tunnel whose sender does not wait is closed at its limit");
+      assert.equal(back.t.destroyed, true);
+      // Towards the tunnel's end, through a next hop that takes no more: the same limit (there was none).
+      const onward = async from => { const id = randomUUID(); await hop.request(from, "relay.open", { id, path: [from, selfId, O2] }); return id; };
+      const fwd = await onward(BAD);
+      assert.deepEqual(await flood(BAD, fwd, 3), []);
+      const refused = await flood(BAD, fwd, 2);
+      assert.ok(refused.includes("Relay buffer limit"), "also on the way to the tunnel's end");
+      await assert.rejects(hop.request(BAD, "relay.data", { id: fwd, data }), /Invalid tunnel data/, "that tunnel is gone");
+      // And all of that neighbour's tunnels together: 3 MB in each (8 pieces of it sent on) stays under a tunnel's limit, the eighteenth takes
+      // the neighbour past 48 MB and is closed. Another neighbour's tunnels are not affected.
+      const ids = [];
+      for (let i = 0; i < 17; i++) { const id = await onward(BAD); ids.push(id); assert.deepEqual(await flood(BAD, id, 3), [], `tunnel ${i + 1} holds 3 MB`); }
+      const last = await onward(BAD);
+      assert.ok((await flood(BAD, last, 3)).includes("Relay buffer limit"), "one neighbour's tunnels hold at most so much together");
+      assert.deepEqual(await flood(GOOD, await onward(GOOD), 3), [], "another neighbour's tunnels are not affected");
+      hop.stop();
+    }
+
+    // ================= 5c: the bulk of a link waits behind the rest =================
+    {
+      const { EventEmitter } = require("node:events");
+      // A socket that says how much of it waits to go out, and keeps what it was handed.
+      const sock = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, bufferedAmount: 0, out: [], send(d) { sock.out.push(JSON.parse(d)); }, ping() {}, close() {}, terminate() {} });
+      const piece = "x".repeat(100 * 1024);
+      const link = createLink(sock, { onRequest: method => (method === "files.read" ? { data: piece } : "small") });
+      const said = () => sock.out.splice(0).map(m => m.method || m.event || (m.result?.data ? "piece" : m.result));
+      for (const m of ["files.write", "relay.data"]) link.call(m, {}).catch(() => {});
+      assert.deepEqual(said(), ["files.write", "relay.data"], "on a link with nothing waiting a piece goes at once");
+      sock.bufferedAmount = 1024 * 1024; // the link is slower than what is sent on it
+      link.call("files.write", { data: piece }).catch(() => {});
+      link.call("files.write", { data: piece }).catch(() => {});
+      assert.equal(link.bulkBusy(), false, "a file's pieces waiting do not hold the tunnels back");
+      link.call("relay.data", { data: piece }).catch(() => {});
+      link.call("relay.data", { data: piece }).catch(() => {});
+      link.call("relay.close", {}).catch(() => {});
+      sock.emit("message", JSON.stringify({ id: 7, method: "files.read", params: {} }), false);
+      sock.emit("message", JSON.stringify({ id: 8, method: "host.info", params: {} }), false);
+      link.call("terminal.input", {}).catch(() => {});
+      link.notify("terminal.resync", {});
+      await sleep(30);
+      assert.deepEqual(said().sort(), ["small", "terminal.input", "terminal.resync"], "pieces of a file and of a tunnel wait; an answer, a request and an event pass them");
+      assert.equal(link.buffered(), 1024 * 1024, "what waits its turn is not what a terminal's output is held back for");
+      assert.equal(link.bulkBusy(), true, "and a tunnel is told to add no more");
+      let room = false;
+      link.bulkRoom().then(() => { room = true; });
+      sock.bufferedAmount = 0;
+      await sleep(30);
+      assert.deepEqual(said(), ["relay.data", "files.write", "relay.data", "files.write", "relay.close", "piece"], "the pieces go once the link has emptied: a file's and a tunnel's in turn, each line in its own order - a tunnel's close behind its last piece");
+      assert.equal(room, true, "and the tunnel hears there is room");
+      // A link that is merely slow - what waits on it is the bulk's own piece, handed over before: nothing is pushed
+      // after it, however long it takes (pieces piled up there would run out of their requests' time).
+      link.call("relay.data", { data: piece }).catch(() => {});
+      sock.bufferedAmount = 300 * 1024; // that piece and what went before it, still on the link
+      link.call("relay.data", { data: "a" }).catch(() => {});
+      link.call("relay.data", { data: "b" }).catch(() => {});
+      said();
+      await sleep(1300);
+      assert.deepEqual(said(), [], "on a link full of the bulk's own piece nothing more is pushed");
+      sock.bufferedAmount = 0;
+      await sleep(80);
+      assert.equal(said().length, 2, "they go once it has left");
+      // A link that something else keeps full: the pieces are not left standing - one goes every second all the same.
+      for (let i = 0; i < 160; i++) link.notify("terminal.output", { text: "x".repeat(8 * 1024) }); // others' bytes, after the bulk's last
+      said();
+      sock.bufferedAmount = 1024 * 1024;
+      link.call("relay.data", { data: "a" }).catch(() => {});
+      link.call("relay.data", { data: "b" }).catch(() => {});
+      await sleep(600);
+      assert.deepEqual(said(), [], "not yet");
+      await sleep(600);
+      assert.equal(said().length, 1, "the piece in front goes after a second on a link that stays full");
+      // The next one not with it, and not before the pushed one has left the link (others' bytes behind it say so).
+      for (let i = 0; i < 160; i++) link.notify("terminal.output", { text: "x".repeat(8 * 1024) });
+      said();
+      await sleep(1100);
+      assert.equal(said().length, 1, "and the next one a second after it, not with it");
+      link.close();
+    }
+
+    // ================= 5d: bytes go as bytes to a peer that takes them, as text to one that does not =================
+    {
+      const { EventEmitter } = require("node:events");
+      // Two ends of one link; what each hands over is kept as it went (wire) and reaches the other end.
+      const ends = (aTakes, bTakes) => {
+        const mk = () => Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, bufferedAmount: 0, wire: [], ping() {}, close() {}, terminate() {} });
+        const sa = mk(), sb = mk();
+        sa.send = d => { sa.wire.push(d); setImmediate(() => sb.emit("message", d, typeof d !== "string")); };
+        sb.send = d => { sb.wire.push(d); setImmediate(() => sa.emit("message", d, typeof d !== "string")); };
+        const asked = [], other = [];
+        const A = createLink(sa, { bytes: () => bTakes });
+        const B = createLink(sb, { bytes: () => aTakes, onBinary: d => other.push(d), onRequest: (method, params) => {
+          asked.push({ method, params });
+          return method === "files.read" ? { bytes: Buffer.from("the piece"), size: 9, eof: true } : { written: 1 };
+        } });
+        return { A, B, sa, sb, asked, other, stop: () => { A.close(); B.close(); } };
+      };
+      const body = Buffer.alloc(200 * 1024, 7);
+      // Both take bytes: one binary frame each way, hardly bigger than the bytes; nothing as text.
+      const both = ends(true, true);
+      assert.deepEqual(await both.A.call("files.write", { upload: "u", pos: 0 }, { bytes: body }), { written: 1 });
+      assert.ok(both.sa.wire[0] instanceof Uint8Array && both.sa.wire[0][0] === 0x10 && both.sa.wire[0].length < body.length + 100, "a request with bytes is one binary frame, the bytes as they are");
+      assert.ok(both.asked[0].params.bytes instanceof Uint8Array && Buffer.from(both.asked[0].params.bytes).equals(body) && both.asked[0].params.data === undefined && both.asked[0].params.upload === "u", "and arrives as the params' bytes");
+      const piece = await both.A.call("files.read", { path: "p", raw: true });
+      assert.ok(both.sb.wire.at(-1) instanceof Uint8Array && both.sb.wire.at(-1)[0] === 0x11, "an answer with bytes too");
+      assert.deepEqual({ ...piece, bytes: Buffer.from(piece.bytes).toString() }, { size: 9, eof: true, bytes: "the piece" });
+      // What the head says is never the bytes: they are what follows it.
+      const head = Buffer.from(JSON.stringify({ method: "files.write", params: { upload: "u", bytes: "not these", data: "nor these" } }));
+      const framed = (type, id, h, rest = Buffer.from("real")) => { const b = Buffer.alloc(7); b[0] = type; b.writeUInt32BE(id, 1); b.writeUInt16BE(h.length, 5); return Buffer.concat([b, h, rest]); };
+      both.asked.length = 0;
+      both.sb.emit("message", framed(0x10, 900, head), true);
+      await sleep(20);
+      assert.equal(Buffer.from(both.asked[0].params.bytes).toString(), "real", "a head cannot stand in for the bytes");
+      // Frames that are not whole, or whose head is none: dropped, nothing is asked, and the link goes on.
+      both.asked.length = 0;
+      const bad = [Buffer.from([0x10, 0, 0]), framed(0x10, 901, head).subarray(0, 20), framed(0x10, 902, Buffer.from("{not json")), framed(0x10, 903, Buffer.from("[1]")), framed(0x10, 904, Buffer.from(JSON.stringify({ params: {} }))),
+        framed(0x10, 905, Buffer.from(JSON.stringify({ method: "files.write", params: { pad: "x".repeat(17 * 1024) } }))), framed(0x11, 906, Buffer.from(JSON.stringify({ result: {} })))];
+      for (const f of bad) both.sb.emit("message", f, true);
+      await sleep(20);
+      assert.deepEqual(both.asked, [], "a frame that is not whole, a head that is none or too long, an answer nobody waits for: dropped");
+      both.sb.emit("message", Buffer.from([0, 1, 2, 3]), true);
+      assert.equal(both.other.length, 1, "a terminal's frame still goes where it went");
+      assert.deepEqual(await both.A.call("files.write", { upload: "u", pos: 1 }, { bytes: body }), { written: 1 }, "and the link still works");
+      both.stop();
+      // The other end is from before that: the same bytes as base64 text in `data`, both ways.
+      const old = ends(true, false);
+      await old.A.call("files.write", { upload: "u", pos: 0 }, { bytes: body });
+      assert.equal(typeof old.sa.wire[0], "string", "to a peer that does not take bytes the request is text");
+      assert.ok(old.asked[0].params.bytes === undefined && old.asked[0].params.data === body.toString("base64") && old.asked[0].params.upload === "u", "with the bytes as base64 in data, as before");
+      old.stop();
+      const older = ends(false, true);
+      const asText = await older.A.call("files.read", { path: "p", raw: true });
+      assert.equal(typeof older.sb.wire.at(-1), "string");
+      assert.deepEqual(asText, { size: 9, eof: true, data: Buffer.from("the piece").toString("base64") }, "and an answer's bytes likewise");
+      older.stop();
+      // A tunnel's piece: sent on as bytes, taken as bytes or as text, and no bigger than a piece either way.
+      const N = "2".repeat(64), sentOn = [];
+      const nb = { info: { name: "n", relay: 1, web: 1, level: 2, wide: 1, bytes: 1 }, link: { notify() {}, call: (m, p, o) => { if (m === "relay.data") sentOn.push({ p, o }); return Promise.resolve(true); } } };
+      const hop = createRelay({ self: () => ({ id: selfId, port: 0 }), neighbors: () => new Map([[N, nb]]), changed() {} });
+      const t = await hop.open([selfId, N]);
+      t.on("error", () => {});
+      const came = [];
+      t.on("data", d => came.push(d));
+      t.write(Buffer.alloc(40000, 1));
+      await sleep(30);
+      assert.deepEqual(sentOn.map(x => [Object.keys(x.p).join(), x.o.bytes.length]), [["id", 32768], ["id", 40000 - 32768]], "a tunnel's pieces are handed to the link as bytes");
+      const tid = sentOn[0].p.id;
+      await hop.request(N, "relay.data", { id: tid, bytes: Buffer.from("as bytes ") });
+      await hop.request(N, "relay.data", { id: tid, data: Buffer.from("as text").toString("base64") });
+      await sleep(20);
+      assert.equal(Buffer.concat(came).toString(), "as bytes as text", "and taken either way, in order");
+      await assert.rejects(hop.request(N, "relay.data", { id: tid, bytes: new Uint8Array(32769) }), /Invalid tunnel data/, "a piece of bytes is no bigger than a piece");
+      await assert.rejects(hop.request(N, "relay.data", { id: tid, bytes: "AAAA" }), /Invalid tunnel data/, "and what is not bytes is not taken for them");
+      hop.stop();
+    }
+
     // ================= 6: who hears what =================
     const heard = name => { const got = []; name.on("event", e => { if (e.name === "probe") got.push(e.node); }); return got; };
     const atR = heard(r), atH = heard(h), atB = heard(b);
@@ -432,6 +636,17 @@ const invitePhone = async (n, phone) => {
     h.notifyAll("probe", { sessions: 2 });
     await sleep(300);
     assert.deepEqual(atA, [selfH.id], "a desktop still sees a resource host's sessions");
+    // Bytes between real nodes: a desktop's request with bytes arrives as bytes (their hellos said so - not as the
+    // text an older peer would get), and passes the same door as any request: a relay and a resource host, which
+    // may not act on a desktop, are refused with bytes exactly as without.
+    assert.deepEqual(await b.call(selfA.id, "files.write", { upload: "u", pos: 0 }, { bytes: Buffer.from("abc") }), { answered: "A:files.write" });
+    assert.ok(a.lastParams.bytes instanceof Uint8Array && Buffer.from(a.lastParams.bytes).toString() === "abc" && a.lastParams.data === undefined && a.lastParams.upload === "u", "between two nodes of this build bytes go as bytes");
+    const callsBefore = a.calls.length;
+    for (const [x, what] of [[r, "a relay"], [h, "a resource host"]]) {
+      await assert.rejects(x.call(selfA.id, "files.write", { upload: "u", pos: 0 }, { bytes: Buffer.from("abc") }), e => e.code === "relayOnly", `${what} is refused with bytes`);
+      await assert.rejects(x.call(selfA.id, "files.write", { upload: "u", pos: 0, data: "YWJj" }), e => e.code === "relayOnly", `${what} is refused with text`);
+    }
+    assert.equal(a.calls.length, callsBefore, "and none of it reached the desktop's api");
     assert.equal(a.sees(selfR.id), false);
     assert.equal(a.sees(ph.id, { phones: false }), false, "no layout to a phone");
     ph.stop();
