@@ -388,6 +388,19 @@ const orchestrator = createOrchestrator({
   },
   launchNew: (agent, cwd, prompt) => launchNewWithPrompt(agent, cwd, prompt),
   focusSession: opts => focusSessionAnywhere(opts),
+  // The paired computers that serve an api (no relay, no phone), as the mesh last heard of them.
+  selfName: () => selfName(),
+  computers: () => nodesView().filter(n => !n.relayOnly).map(n => ({ id: n.id, name: n.name, online: n.status === "online", data: n.data, live: n.live })),
+  remoteCall: (node, method, params) => links.call(node, method, params, { timeout: 30000 }),
+  remoteLaunch: (node, args) => remoteLaunch(node, args),
+  projectKey: p => keyOf(p),
+  showTerminal: id => openTerm(id),
+  fileCall: (node, method, params) => transfers.side(node).call(method, params),
+  fileSend: (from, to) => transfers.send({ from, to }),
+  fileRows: () => transfers.list(),
+  fileRead: (node, file, max) => transfers.readAll(node, file, max),
+  stopTerminal: id => stopTerm(id),
+  stopSession: (node, agent, id) => (node ? links.call(node, "sessions.stop", { agent, id }, { timeout: 30000 }) : launch.stopSession(agent, id)),
   showSpace: key => { workspace.activateSpace(key); showManager(); },
   showTab: id => showTab(id),
   balloon: (content, { onClick }) => balloon(content, { title: t("centre.title"), onClick }),
@@ -2013,7 +2026,11 @@ if (!app.requestSingleInstanceLock()) {
     // The proxy settings, before anything goes online (requests made meanwhile wait for them).
     network.start();
     // The command centre's tool server, before its terminal (restored or new) looks for it.
-    await orchestrator.start().catch(e => console.error("The command centre could not start:", e.message));
+    await orchestrator.start().then(() => {
+      // The user's own Claude Code sessions get its tools too (claude-mcp.js); not waited for.
+      require("./claude-mcp").register({ server: orchestrator.serverEntry(), claude: day.findClaude() })
+        .then(r => launchLog(`the command centre's tools in Claude Code: ${r}`), e => launchLog(`the command centre's tools were not added to Claude Code (${e.message})`));
+    }).catch(e => console.error("The command centre could not start:", e.message));
     // Before the window: it shows the layout as soon as it is back (and updates as it comes).
     restoring = restoreWorkspace();
     registerIpc();

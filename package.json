@@ -62,6 +62,7 @@
     "test:usage": "node scripts/test-usage-incremental.js",
     "test:statusline": "node scripts/test-claude-statusline.js",
     "test:audit": "node scripts/test-audit-regressions.js",
+    "test:centre": "node scripts/test-command-centre.js",
     "test:themes": "node scripts/test-themes.js",
     "test:prefs": "node scripts/test-prefs-compact.js && node scripts/test-prefs-links.js",
     "test:voice-models": "node scripts/test-voice-models.js",

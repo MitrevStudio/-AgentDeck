@@ -22,31 +22,40 @@ function createSendText({ terminals, liveSessions }) {
   const tabOfSession = id => terminals.getTabs().find(x => x.sessionId === id && !x.exited) || null;
   // Whether the agent in the tab reads its input now. A Windows tab started by a version that did not mark agent
   // terminals (agentOnly) could fall back to a shell that would run the text: refused.
-  async function isReady(tabId) {
+  // The state of the agent in the tab as live.js tells it, "" when there is none to tell.
+  async function stateOf(tabId) {
     const tab = terminals.getTabs().find(x => x.id === tabId);
-    if (!tab || tab.exited) return false;
+    if (!tab || tab.exited) return "";
     if (process.platform === "win32" && !tab.agentOnly) throw new HostError("terminalTooOld");
-    if (!tab.sessionId) return false;
+    if (!tab.sessionId) return "";
     // Asked anew each time: the text is typed on this answer, and the second look must see what the first changed.
-    const l = (await liveSessions({ fresh: true })).find(x => x.id === tab.sessionId);
-    return Boolean(l && ["idle", "waiting"].includes(l.status));
+    return (await liveSessions({ fresh: true })).find(x => x.id === tab.sessionId)?.status || "";
   }
+  const READY = ["idle", "waiting"];
+  const isReady = async tabId => READY.includes(await stateOf(tabId));
   // One line (line breaks become spaces: an Enter inside would submit half of it), at most TEXT_MAX characters.
   const toLine = text => (typeof text === "string" ? text.trim().slice(0, TEXT_MAX) : "").replace(/\s*\n\s*/g, " ");
+  // -> "sent", or "taken": the agent waited on a choice (a question's options, a permission) and its prompt took the
+  // text as it was typed - an option's number acts at once, with no Enter - so the agent already works on.
   async function typeLine(tabId, text) {
     const line = toLine(text);
     if (!line) throw new HostError("invalidData");
+    if (typingInto.has(tabId)) throw new HostError("agentNotReady");
+    const was = await stateOf(tabId);
     // Looked at again after the answer: the tab may have been taken while it was awaited.
-    if (typingInto.has(tabId) || !await isReady(tabId) || typingInto.has(tabId)) throw new HostError("agentNotReady");
+    if (!READY.includes(was) || typingInto.has(tabId)) throw new HostError("agentNotReady");
     typingInto.add(tabId);
     let onLine = false;
     try {
       terminals.type(tabId, line);
       onLine = true;
       await sleep(ENTER_DELAY_MS);
-      if (!await isReady(tabId)) throw new HostError("agentStopped");
+      const now = await stateOf(tabId);
+      if (was === "waiting" && now === "busy") { onLine = false; return "taken"; }
+      if (!READY.includes(now)) throw new HostError("agentStopped");
       terminals.type(tabId, "\r");
       onLine = false;
+      return "sent";
     } finally {
       typingInto.delete(tabId);
       // The text went in and its Enter did not: it sits on the line unsent, and the line counts as holding a draft
