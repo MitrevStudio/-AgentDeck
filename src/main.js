@@ -388,6 +388,19 @@ const orchestrator = createOrchestrator({
   },
   launchNew: (agent, cwd, prompt) => launchNewWithPrompt(agent, cwd, prompt),
   focusSession: opts => focusSessionAnywhere(opts),
+  // The paired computers that serve an api (no relay, no phone), as the mesh last heard of them.
+  selfName: () => selfName(),
+  computers: () => nodesView().filter(n => !n.relayOnly).map(n => ({ id: n.id, name: n.name, online: n.status === "online", data: n.data, live: n.live })),
+  remoteCall: (node, method, params) => links.call(node, method, params, { timeout: 30000 }),
+  remoteLaunch: (node, args) => remoteLaunch(node, args),
+  projectKey: p => keyOf(p),
+  showTerminal: id => openTerm(id),
+  fileCall: (node, method, params) => transfers.side(node).call(method, params),
+  fileSend: (from, to) => transfers.send({ from, to }),
+  fileRows: () => transfers.list(),
+  fileRead: (node, file, max) => transfers.readAll(node, file, max),
+  stopTerminal: (id, session) => stopTerm(id, session),
+  stopSession: (node, agent, id) => (node ? links.call(node, "sessions.stop", { agent, id }, { timeout: 30000 }) : launch.stopSession(agent, id)),
   showSpace: key => { workspace.activateSpace(key); showManager(); },
   showTab: id => showTab(id),
   balloon: (content, { onClick }) => balloon(content, { title: t("centre.title"), onClick }),
@@ -517,14 +530,17 @@ function nodeOfTerm(id) {
   });
 }
 // Stop: the terminal ends on its computer, for every device that has it open.
-async function stopTerm(id) {
+async function stopTerm(id, session = "") {
   const node = nodeOfTerm(id);
   if (node === null) throw new HostError("invalidData");
   if (node !== "" && !links.online(node)) throw new HostError("offline");
   stoppedHere.add(id);
   setTimeout(() => stoppedHere.delete(id), 60000).unref?.();
-  if (node === "") return terminals.close(id) || true;
-  await links.call(node, "terminals.close", { id });
+  if (node === "") {
+    if (session && terminals.getTabs().find(x => x.id === id)?.sessionId !== session) throw new HostError("agentNotReady");
+    return terminals.close(id) || true;
+  }
+  await links.call(node, "terminals.close", { id, ...(session ? { session } : {}) });
   return true;
 }
 // Where a terminal with no pane here can open: a tab of its own, or on a side of a pane (a sidebar row dropped on it).
@@ -1998,8 +2014,23 @@ function onPrefsChanged(p, keys) {
   if (keys.some(k => k.startsWith("taskbar"))) taskbarMonitor?.sync();
   if (keys.includes("uiScale") && managerWin && !managerWin.isDestroyed()) managerWin.webContents.setZoomFactor(p.uiScale);
   if (keys.includes("autoUpdate")) updater.setAuto(p.autoUpdate);
+  if (keys.includes("claudeTools")) syncClaudeTools();
   if (keys.includes("gitScope")) gitStatus.refresh({ reason: "scan" }).catch(err => console.error("Git status failed:", err.message)); // the repositories of the new scope
   buildTrayMenu();
+}
+
+// The command centre's tools in the user's own Claude Code sessions (claude-mcp.js): added while Settings has them on
+// (the default), taken out when switched off. One at a time, in the order asked for; never waited for.
+let claudeToolsDone = Promise.resolve();
+function syncClaudeTools() {
+  claudeToolsDone = claudeToolsDone.then(async () => {
+    const server = orchestrator.serverEntry();
+    if (!server) return;
+    const mcp = require("./claude-mcp");
+    const claude = day.findClaude() || (process.platform === "win32" ? null : { file: "claude", pre: [] });
+    const r = prefs.get().claudeTools ? await mcp.register({ server, claude }) : await mcp.unregister({ claude });
+    launchLog(`the command centre's tools in Claude Code: ${r}`);
+  }).catch(e => launchLog(`the command centre's tools in Claude Code could not be changed (${e.message})`));
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -2013,7 +2044,7 @@ if (!app.requestSingleInstanceLock()) {
     // The proxy settings, before anything goes online (requests made meanwhile wait for them).
     network.start();
     // The command centre's tool server, before its terminal (restored or new) looks for it.
-    await orchestrator.start().catch(e => console.error("The command centre could not start:", e.message));
+    await orchestrator.start().then(syncClaudeTools).catch(e => console.error("The command centre could not start:", e.message));
     // Before the window: it shows the layout as soon as it is back (and updates as it comes).
     restoring = restoreWorkspace();
     registerIpc();

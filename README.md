@@ -324,11 +324,11 @@ For example:
 >
 > “Show me the session about the logs.”
 
-It can list local projects and sessions, start an agent on a prompt, send a message to a session in an AgentDeck tab, wait for an answer, read recent conversation messages and show a project or running session.
+It can list the projects and sessions of this computer and of the paired ones, start an agent on a prompt, send a message to a session in an AgentDeck tab, wait for an answer, read recent conversation messages, show a project or running session, list the sessions that wait on you with what each waits for and answer them as you say, stop a session, read a text file on another computer and copy or move a file between two computers. Name the computer when a project of the same name is on several ("on the laptop"); one that is offline cannot be reached.
 
 To speak a command, hold the edge-menu shortcut and release when finished, or use the menu's microphone button. The transcript goes to the command centre; Commands settings let you disable this or restrict the trigger to the microphone button.
 
-The centre resumes its own conversation on later starts. Its tools coordinate sessions rather than providing a general shell or file API. Current orchestration targets local projects; paired-machine terminal control is available through the regular interface.
+The centre resumes its own conversation on later starts. Its tools coordinate sessions rather than providing a general shell or file API. Your own Claude Code sessions on this computer get the same tools: on every start AgentDeck adds its server as `agentdeck` to Claude Code's user configuration (`claude mcp add-json --scope user`), so a session can start and steer other sessions, on other computers too. Switch it off in **Settings -> Terminal -> Give my Claude Code sessions AgentDeck's tools** (on by default): AgentDeck then takes its entry out and only the command centre has the tools.
 
 > [!IMPORTANT]
 > Voice commands are actionable requests sent to the command centre. Review work in the visible agent terminals and use each CLI's permission controls.
@@ -890,7 +890,7 @@ On Windows, built-in terminals are designed to outlive the desktop. Reopen Agent
 - The desktop targets Windows x64. The Linux desktop (x64 AppImage) is experimental: tested on Wayland under Hyprland, voice tools need Hyprland, and there are no automatic updates, start at login or edge handle. Linux also has a headless host without a desktop UI.
 - Discovery depends on supported CLI storage formats and available metadata.
 - Full-text indexing supports local Claude and Codex transcripts. Remote metadata search does not imply remote transcript full-text search.
-- The command centre currently coordinates local projects and depends on Claude Code.
+- The command centre depends on Claude Code. It reaches the projects and sessions of paired computers only while they are online.
 - Meetings are recorded on Windows only and for local projects only; there is no live transcript and no import of an existing recording.
 - Daily activity estimates derive from Claude transcripts and are not precise time tracking.
 - Persistence differs by backend. Windows DockPty processes can survive a desktop restart; Linux `node-pty` sessions belong to the host process and end when it stops.
