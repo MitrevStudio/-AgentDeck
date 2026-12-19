@@ -117,6 +117,13 @@ function createServed({ host, env = async () => terminalEnv(process.env), info =
     if (!tab) throw new HostError("invalidData", "No such terminal here.");
     return tab;
   }
+  // A request that names the session it is for (the command centre's, which knows the terminal from a list that may
+  // be a moment old): the terminal must still run that one - a /clear, or a new agent in it, makes it another's.
+  function sameSession(tab, p) {
+    const want = typeof p?.session === "string" ? p.session.slice(0, 200) : ""; // optional: str() refuses none
+    if (want && tab.sessionId !== want) throw new HostError("agentNotReady", "That terminal runs another session now.");
+    return tab;
+  }
   const isViewer = (id, peer) => Boolean(viewers.state(id)?.viewers.includes(peer));
 
   // The folder joins the projects once the clone has made it (a failed clone leaves nothing behind); given up after
@@ -238,7 +245,8 @@ function createServed({ host, env = async () => terminalEnv(process.env), info =
       return true;
     },
     // Stop: the terminal ends, for every device (the name stays: older peers and the phone use it).
-    "terminals.close": p => terminals.close(tabFor(str(p?.id, 64)).id),
+    // session (optional): the session the peer means to end - refused when the terminal runs another one by now.
+    "terminals.close": p => terminals.close(sameSession(tabFor(str(p?.id, 64)), p).id),
     // {id, cols, rows}: the peer takes the size (its "fit to phone", "use my size"); {id, release: true}: gives it
     // back. Only for a viewer. -> { cols, rows, driver }.
     "terminals.resize": (p, peer) => {
@@ -255,7 +263,7 @@ function createServed({ host, env = async () => terminalEnv(process.env), info =
     // centre's send_to_session does. Refused (agentNotReady) unless an agent runs there and waits for input. Not a
     // person's keystrokes: the size stays whose it is.
     "terminals.send": async p => {
-      const tab = tabFor(str(p?.id, 64));
+      const tab = sameSession(tabFor(str(p?.id, 64)), p);
       const text = str(p?.text, TEXT_MAX);
       if (!tab.agent) throw new HostError("agentNotReady");
       await sendText.typeLine(tab.id, text);

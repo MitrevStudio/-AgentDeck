@@ -50,6 +50,8 @@ const SERVER_INSTRUCTIONS = "AgentDeck is the user's launcher for AI coding sess
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const str = (v, max = 4000) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+// A path as it was given: a name may end in a space, and a cut one would be another file's.
+const pathArg = v => (typeof v === "string" && v.length <= 4096 ? v : "");
 const clampInt = (v, min, max, fallback) => (Number.isInteger(v) ? Math.min(max, Math.max(min, v)) : fallback);
 const iso = ms => (ms ? new Date(ms).toISOString() : null);
 const clip = (s, n) => { const f = String(s ?? "").replace(/\s+/g, " ").trim(); return f.length > n ? f.slice(0, n - 1) + "…" : f; };
@@ -170,7 +172,9 @@ function createOrchestrator(deps) {
     let savedPort = 0;
     try { savedPort = Number(new URL(mcp.url).port) || 0; } catch {}
     token = /^Bearer [0-9a-f]{48}$/.test(auth) ? auth.slice(7) : crypto.randomBytes(24).toString("hex");
-    port = await listen(savedPort).catch(() => listen(0));
+    // The old port taken by another program: a client that still has the old address would hand that program the
+    // token, so the token is not kept.
+    port = await listen(savedPort).catch(() => { token = crypto.randomBytes(24).toString("hex"); return listen(0); });
     fs.writeFileSync(mcpFile, JSON.stringify({ mcpServers: { agentdeck: serverEntry() } }, null, 2));
     fs.writeFileSync(claudeMd, instructions());
   }
@@ -286,18 +290,19 @@ function createOrchestrator(deps) {
     throw new Error(`No project matches "${q}"${c ? ` on ${c.name}` : ""}. Use list_projects and pass a name or a path from it.`);
   }
   // The session and the computer it is on: this one first, then the paired ones as they last listed theirs.
-  async function locate(id) {
+  async function locate(id, computer) {
     if (!id) throw new Error("session is required: a sessionId from list_sessions or start_session");
-    const all = await places();
+    const every = await places(), c = resolveComputer(every, computer);
+    const all = c ? [c] : every;
     for (const place of all) {
       const s = place.sessions.find(x => x.id === id);
       if (s) return { place, s };
       const l = place.live.find(x => x.id === id);
       if (l) return { place, s: { agent: l.agent, id, cwd: l.cwd, file: place.node ? "" : deps.findTranscript(id) } };
     }
-    const file = deps.findTranscript(id);
+    const file = all[0].node ? "" : deps.findTranscript(id);
     if (file) return { place: all[0], s: { agent: "Claude", id, cwd: "", file } };
-    throw new Error(`No session ${id}.`);
+    throw new Error(`No session ${id}${c ? ` on ${c.name}` : ""}.`);
   }
   // The end of a session's transcript, here or on its computer (its files.*: one piece, the last); "" when it cannot
   // be read. Then what the session waits on (pendingFrom).
@@ -372,6 +377,7 @@ function createOrchestrator(deps) {
     const text = str(prompt, TEXT_MAX);
     if (!text) throw new Error("prompt is required");
     const since = Date.now();
+    const before = new Set((await liveIn(node)).map(x => x.id));
     // On another computer the terminal opens there (mesh/serve.js terminals.open) and shows in a pane here.
     let term = "";
     if (node) {
@@ -381,22 +387,22 @@ function createOrchestrator(deps) {
       await deps.launchNew(a, p.path, text);
     }
     // Codex and OpenCode register once they work on the prompt (codex-live.js, opencode-live.js).
-    const l = await waitFor(async () => (await liveIn(node)).find(x => x.agent === a && (node ? x.term === term : inFolder(x.cwd, deps.norm(p.path)) && x.startedAt >= since - 5000)), STARTED_WAIT_MS);
+    const l = await waitFor(async () => (await liveIn(node)).find(x => x.agent === a && (node ? x.term === term : !before.has(x.id) && inFolder(x.cwd, deps.norm(p.path)) && x.startedAt >= since - 5000)), STARTED_WAIT_MS);
     return { started: true, agent: a, project: p.name, computer: name, sessionId: l?.id || null,
       note: l ? "wait_for_session with this sessionId brings its answer." : "The session has not registered yet; list_sessions will show it." };
   }
   // The session ends, its conversation stays: the terminal it runs in is closed on its computer; one that runs
   // outside AgentDeck's terminals is ended as the window's "Stop" ends it (host/launch.js stopSession: Claude only).
-  async function stopSession({ session }) {
+  async function stopSession({ session, computer }) {
     const id = str(session, 200);
-    const { place, s } = await locate(id);
+    const { place, s } = await locate(id, computer);
     if (mine(place.node, s.cwd)) throw new Error("That is the command centre itself.");
     if (!onlineNow(place.node)) throw offline(place);
     const l = (await liveIn(place.node)).find(x => x.id === id);
     const term = place.node ? l?.term : tabOf(id)?.id;
     if (!l && !term) return { stopped: false, sessionId: id, computer: place.name, reason: "It is not running." };
     try {
-      if (term) await deps.stopTerminal(term); else await deps.stopSession(place.node, s.agent, id);
+      if (term) await deps.stopTerminal(term, id); else await deps.stopSession(place.node, s.agent, id);
     } catch (e) {
       throw e?.code === "stopUnsupported" ? new Error(`A ${s.agent} session outside AgentDeck's terminals cannot be stopped from here.`) : new Error(e?.message || e?.code || String(e));
     }
@@ -407,8 +413,8 @@ function createOrchestrator(deps) {
   async function readFile({ computer, path: file }) {
     const all = await places();
     const c = resolveComputer(all, computer) || all[0];
-    const p = str(file, 4096);
-    if (!p) throw new Error("path is required: a whole path, as list_files gives it");
+    const p = pathArg(file);
+    if (!p.trim()) throw new Error("path is required: a whole path, as list_files gives it");
     if (!onlineNow(c.node)) throw offline(c);
     let buf;
     try { buf = await deps.fileRead(c.node, p, FILE_TEXT_MAX); } catch (e) {
@@ -417,12 +423,12 @@ function createOrchestrator(deps) {
     if (buf.includes(0)) throw new Error("Not a text file: copy_file it to this computer and open the copy.");
     return { computer: c.name, path: p, bytes: buf.length, text: buf.toString("utf8") };
   }
-  async function listFiles({ computer, path: dir, filter }) {
+  async function listFiles({ computer, path: dir, filter, after }) {
     const all = await places();
     const c = resolveComputer(all, computer) || all[0];
     if (!onlineNow(c.node)) throw offline(c);
-    const r = await deps.fileCall(c.node, "list", { path: str(dir, 4096), limit: FILES_LISTED, ...(str(filter, 200) ? { filter: str(filter, 200) } : {}) });
-    return { computer: c.name, path: r.path || "(the drives)", parent: r.parent ?? undefined, home: r.home || undefined, more: Boolean(r.next),
+    const r = await deps.fileCall(c.node, "list", { path: pathArg(dir), limit: FILES_LISTED, ...(str(filter, 200) ? { filter: str(filter, 200) } : {}), ...(str(after, 600) ? { after: str(after, 600) } : {}) });
+    return { computer: c.name, path: r.path || "(the drives)", parent: r.parent ?? undefined, home: r.home || undefined, next: r.next || undefined,
       entries: (r.entries || []).map(e => ({ name: e.name, folder: e.dir || undefined, size: e.dir ? undefined : e.size, modified: iso(e.mtime) || undefined })) };
   }
   // A file or a folder of one computer into a folder of another, through this one; nothing is written over (a taken
@@ -430,31 +436,41 @@ function createOrchestrator(deps) {
   async function copyFile({ from_computer, path: file, to_computer, folder, move, timeoutSeconds }) {
     const all = await places();
     const src = resolveComputer(all, from_computer) || all[0], dst = resolveComputer(all, to_computer) || all[0];
-    const from = str(file, 4096), into = str(folder, 4096);
-    if (!from || !into) throw new Error("path and folder are required: whole paths, as list_files gives them");
+    const from = pathArg(file), into = pathArg(folder);
+    if (!from.trim() || !into.trim()) throw new Error("path and folder are required: whole paths, as list_files gives them");
     if (src.node === dst.node) throw new Error(`Both are ${src.name}: copying inside one computer is a task for a session there.`);
     for (const c of [src, dst]) if (!onlineNow(c.node)) throw offline(c);
+    // A move deletes the source, so only what is known to have arrived whole: one file, the same before and after.
+    // A folder can gain a file while it is copied, and its list may miss one: it is copied, never deleted from here.
+    const was = move === true ? await deps.fileCall(src.node, "stat", { path: from }) : null;
+    if (was?.dir) throw new Error("A folder is not moved from here: copy_file it, then have a session on its computer remove the original.");
     const id = (await deps.fileSend({ node: src.node, path: from }, { node: dst.node, folder: into })).id;
     const limit = clampInt(timeoutSeconds, 5, MAX_WAIT_S, DEFAULT_WAIT_S) * 1000;
     const row = await waitFor(() => { const r = deps.fileRows().find(x => x.id === id); return !r || !["queued", "running"].includes(r.state) ? r || { state: "unknown" } : null; }, limit);
     const out = r => ({ state: r.state, from: `${src.name}: ${from}`, to: r.path ? `${dst.name}: ${r.path}` : dst.name, bytes: r.bytes, files: r.count || undefined, skipped: r.skipped || undefined });
-    if (!row) return { ...out(deps.fileRows().find(x => x.id === id) || {}), state: "running", timedOut: true, note: "Still copying; it goes on in AgentDeck's Files queue." };
+    if (!row) return { ...out(deps.fileRows().find(x => x.id === id) || {}), state: "running", timedOut: true, note: `Still copying; it goes on in AgentDeck's Files queue.${move === true ? " The source will not be deleted: it stays a copy." : ""}` };
     if (row.state !== "done") return { ...out(row), error: row.error || undefined, failedOn: row.failedAt === "from" ? src.name : row.failedAt === "to" ? dst.name : undefined };
     if (move !== true) return out(row);
     if (row.skipped) return { ...out(row), moved: false, note: "Some entries were skipped, so the source was left where it is." };
-    const gone = await deps.fileCall(src.node, "delete", { path: from });
-    return { ...out(row), moved: true, sourceInBin: Boolean(gone?.trashed) };
+    try {
+      const now = await deps.fileCall(src.node, "stat", { path: from });
+      if (now?.dir || now?.size !== was.size || now?.mtime !== was.mtime) return { ...out(row), moved: false, note: "The source changed while it was copied, so it was left where it is." };
+      const gone = await deps.fileCall(src.node, "delete", { path: from });
+      return { ...out(row), moved: true, sourceInBin: Boolean(gone?.trashed) };
+    } catch (e) {
+      return { ...out(row), moved: false, note: `Copied, but the source could not be deleted (${e?.code || e?.message || e}).` };
+    }
   }
-  async function sendToSession({ session, text }) {
-    const id = str(session, 200), line = str(text, TEXT_MAX).replace(/\s*\n\s*/g, " ");
+  async function sendToSession({ session, computer, text }) {
+    const id = str(session, 200), line = str(text, TEXT_MAX).replace(/\s*\n\s*/g, " ").replace(/[\x00-\x1f\x7f]+/g, " ").trim();
     if (!line) throw new Error("text is required");
-    const tab = tabOf(id);
+    const tab = resolveComputer(await places(), computer)?.node ? null : tabOf(id);
     const TAKEN = "The prompt it waited on took the answer as typed; wait_for_session brings what follows.";
     if (tab) {
       const how = await typeLine(tab.id, line);
       return { sent: true, sessionId: id, note: how === "taken" ? TAKEN : "wait_for_session brings the answer." };
     }
-    const place = await locate(id).then(x => x.place, () => null);
+    const place = await locate(id, computer).then(x => x.place, () => null);
     if (!place?.node) throw new Error("That session is not open in an AgentDeck tab, so nothing can be typed into it. Running elsewhere: ask the user to move it here; stopped: start_session with a new prompt.");
     // On another computer: typed there by its own AgentDeck (mesh/serve.js terminals.send), into the terminal the
     // session runs in.
@@ -462,18 +478,18 @@ function createOrchestrator(deps) {
     const l = (await liveIn(place.node)).find(x => x.id === id);
     if (!l?.term) throw new Error(`That session does not run in an AgentDeck terminal on ${place.name}, so nothing can be typed into it. Stopped: start_session with a new prompt.`);
     try {
-      await deps.remoteCall(place.node, "terminals.send", { id: l.term, text: line });
+      await deps.remoteCall(place.node, "terminals.send", { id: l.term, text: line, session: id });
     } catch (e) {
       // An AgentDeck there that does not know yet that a choice takes its answer without Enter (host/send-text.js)
-      // says the agent stopped: it went on working.
-      if (e?.code === "agentStopped" && l.status === "waiting" && (await liveIn(place.node)).some(x => x.id === id)) return { sent: true, sessionId: id, computer: place.name, note: TAKEN };
+      // says the agent stopped, where it most likely went on working: said as it is, not as sent for sure.
+      if (e?.code === "agentStopped" && l.status === "waiting" && /^[1-9]$/.test(line)) return { sent: true, unconfirmed: true, sessionId: id, computer: place.name, note: "The AgentDeck on that computer is older and could not confirm that the prompt took the answer; wait_for_session or read_session shows whether it did." };
       throw e?.code === "agentNotReady" ? new Error("The agent is not ready (it still works, or it stopped); nothing was sent.") : e;
     }
     return { sent: true, sessionId: id, computer: place.name, note: "wait_for_session brings the answer." };
   }
-  async function readSession({ session, count }) {
+  async function readSession({ session, computer, count }) {
     const id = str(session, 200);
-    const { place, s } = await locate(id);
+    const { place, s } = await locate(id, computer);
     if (!onlineNow(place.node)) throw offline(place);
     const l = (await liveIn(place.node)).find(x => x.id === id) || null;
     const pv = place.node ? await deps.remoteCall(place.node, "sessions.preview", { agent: s.agent, id, textMax: TEXT_MAX }) : await deps.preview(s, { textMax: TEXT_MAX });
@@ -482,16 +498,16 @@ function createOrchestrator(deps) {
       messages: (pv?.messages || []).slice(-n).map(m => ({ role: m.role, at: iso(m.at), text: m.text })) };
   }
   // Until the session answered (idle after working, or waiting on the user), ended, or the time ran out.
-  async function waitForSession({ session, timeoutSeconds }) {
+  async function waitForSession({ session, computer, timeoutSeconds }) {
     const id = str(session, 200);
     const limit = clampInt(timeoutSeconds, 5, MAX_WAIT_S, DEFAULT_WAIT_S) * 1000;
     const from = Date.now();
     let sawWork = false;
-    const where = await locate(id).catch(() => null);
+    const where = await locate(id, computer).catch(() => null);
     const node = where?.place.node || "";
     const done = async (status, extra = {}) => {
       let r = { sessionId: id, status, messages: [] };
-      try { r = await readSession({ session: id, count: 2 }); } catch {}
+      try { r = await readSession({ session: id, computer, count: 2 }); } catch {}
       return { ...r, status, ...extra };
     };
     for (;;) {
@@ -505,7 +521,7 @@ function createOrchestrator(deps) {
       } else if (l.status === "waiting") {
         // "Waiting" with nothing unanswered in the transcript is a status not caught up yet - of a session just
         // answered, on another computer above all, whose word comes a moment later: looked at again, for a while.
-        if (where && l.agent === "Claude" && waited < SETTLE_MS && !await pendingOf(where.place, where.s, l)) { await sleep(POLL_MS); continue; }
+        if (where && l.agent === "Claude" && waited < Math.min(SETTLE_MS, limit) && !await pendingOf(where.place, where.s, l)) { await sleep(POLL_MS); continue; }
         return done("waiting", { waitingFor: l.waitingFor || "", note: "The session needs the user: show_session and tell them." });
       } else if (l.status === "idle" && (sawWork || waited > SETTLE_MS)) {
         return done("idle");
@@ -519,9 +535,9 @@ function createOrchestrator(deps) {
     deps.showSpace(p.place.node ? deps.projectKey({ node: p.place.node, path: p.path }) : deps.norm(p.path));
     return { shown: p.name, computer: p.place.name };
   }
-  async function showSession({ session }) {
+  async function showSession({ session, computer }) {
     const id = str(session, 200);
-    const { place, s } = await locate(id);
+    const { place, s } = await locate(id, computer);
     if (!place.node) {
       const r = await deps.focusSession({ agent: s.agent, id: s.id });
       return { shown: Boolean(r?.ok), reason: r?.reason || undefined };
@@ -538,6 +554,8 @@ function createOrchestrator(deps) {
   const ANY_COMPUTER = { type: "string", description: "A computer's name from list_computers; this computer when left out" };
   const PROJECT = { type: "string", description: "A project name or path from list_projects" };
   const COMPUTER = { type: "string", description: "A computer's name from list_computers, or \"here\"; needed only when the project's name is on several computers" };
+  const SESSION = { type: "string", description: "Its sessionId" };
+  const ITS_COMPUTER = { type: "string", description: "The session's computer, from list_sessions; needed only when the same sessionId is on several" };
   const TOOLS = [
     { name: "list_computers", description: "This computer and the ones paired with it: name, whether it is online, how many projects it has and how many sessions run on it now.",
       inputSchema: obj({}), run: listComputers },
@@ -550,25 +568,25 @@ function createOrchestrator(deps) {
       inputSchema: obj({ project: PROJECT, computer: COMPUTER, prompt: { type: "string", description: "What the session should do, in the user's language" },
         agent: { type: "string", enum: AGENTS, description: "Claude unless the user names another" } }, ["project", "prompt"]), run: startSession },
     { name: "send_to_session", description: "Types a message into a session that runs in an AgentDeck tab, on this computer or a paired one, and sends it (Enter). Only while the session is idle or waiting on the user. For one that waits on a choice (a question's options or a permission: its `pending` in read_session) the text is the answer: the option's number alone, which the prompt takes at once.",
-      inputSchema: obj({ session: { type: "string", description: "Its sessionId" }, text: { type: "string" } }, ["session", "text"]), run: sendToSession },
+      inputSchema: obj({ session: SESSION, computer: ITS_COMPUTER, text: { type: "string" } }, ["session", "text"]), run: sendToSession },
     { name: "wait_for_session", description: "Waits until the session has answered (or needs the user, or ended) and returns its last messages. Default 10 minutes.",
-      inputSchema: obj({ session: { type: "string", description: "Its sessionId" }, timeoutSeconds: { type: "integer", description: "5 to 1800" } }, ["session"]), run: waitForSession },
+      inputSchema: obj({ session: SESSION, computer: ITS_COMPUTER, timeoutSeconds: { type: "integer", description: "5 to 1800" } }, ["session"]), run: waitForSession },
     { name: "read_session", description: "The last messages of a session on any computer (the user's prompts and the agent's replies, no tool output), newest last.",
-      inputSchema: obj({ session: { type: "string", description: "Its sessionId" }, count: { type: "integer", description: "1 to 6 messages (default 2)" } }, ["session"]), run: readSession },
+      inputSchema: obj({ session: SESSION, computer: ITS_COMPUTER, count: { type: "integer", description: "1 to 6 messages (default 2)" } }, ["session"]), run: readSession },
     { name: "stop_session", description: "Ends a running session on any computer (its terminal closes). Its conversation stays and can be resumed. Only when the user asked to stop it.",
-      inputSchema: obj({ session: { type: "string", description: "Its sessionId" } }, ["session"]), run: stopSession },
+      inputSchema: obj({ session: SESSION, computer: ITS_COMPUTER }, ["session"]), run: stopSession },
     { name: "read_file", description: "The text of a file on any computer (at most " + FILE_TEXT_MAX / 1024 + " KB). A picture or another binary file: copy_file it to this computer and open the copy there.",
       inputSchema: obj({ computer: ANY_COMPUTER, path: { type: "string", description: "The whole path of the file there" } }, ["path"]), run: readFile },
     { name: "list_files", description: "The files and folders in a folder of a computer (at most " + FILES_LISTED + ", folders first). With no path: its drives, and its home folder.",
-      inputSchema: obj({ computer: ANY_COMPUTER, path: { type: "string", description: "A whole path on that computer" }, filter: { type: "string", description: "Only names that hold this text" } }), run: listFiles },
-    { name: "copy_file", description: "Copies a file or a folder from one computer into a folder of another and waits until it arrived (default 10 minutes). Nothing is written over. With move, the source is then deleted (to that computer's bin where it has one).",
+      inputSchema: obj({ computer: ANY_COMPUTER, path: { type: "string", description: "A whole path on that computer" }, filter: { type: "string", description: "Only names that hold this text" }, after: { type: "string", description: "The `next` of the answer before, for the entries after it" } }), run: listFiles },
+    { name: "copy_file", description: "Copies a file or a folder from one computer into a folder of another and waits until it arrived (default 10 minutes). Nothing is written over. With move - one file only, not a folder - the source is then deleted (to that computer's bin where it has one), unless it changed meanwhile.",
       inputSchema: obj({ from_computer: ANY_COMPUTER, path: { type: "string", description: "The whole path of the file or folder there" }, to_computer: ANY_COMPUTER,
         folder: { type: "string", description: "The whole path of the folder it goes into" }, move: { type: "boolean", description: "Delete the source once everything arrived; only when the user said to move" },
         timeoutSeconds: { type: "integer", description: "5 to 1800" } }, ["path", "folder"]), run: copyFile },
     { name: "show_project", description: "Shows the project in AgentDeck's window.",
       inputSchema: obj({ project: PROJECT, computer: COMPUTER }, ["project"]), run: showProject },
     { name: "show_session", description: "Brings a running session's terminal in front of the user.",
-      inputSchema: obj({ session: { type: "string", description: "Its sessionId" } }, ["session"]), run: showSession }
+      inputSchema: obj({ session: SESSION, computer: ITS_COMPUTER }, ["session"]), run: showSession }
   ];
 
   // ---------- the orchestrator's own terminal ----------

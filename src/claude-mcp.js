@@ -5,8 +5,8 @@
 //
 // The file is Claude Code's, and its sessions write it all the time: it is only read here. What changes it is Claude
 // Code itself (`claude mcp remove`, `claude mcp add-json`), the entry given on stdin - the token is in no command line.
-// An entry of that name that is not one of AgentDeck's (anything but an http server on this computer's loopback) is
-// the user's own and stays as it is.
+// An entry of that name that is not one of AgentDeck's (anything but an http server on this computer's loopback with
+// a token of the shape AgentDeck makes) is the user's own and stays as it is.
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -16,7 +16,7 @@ const NAME = "agentdeck";
 const TIMEOUT_MS = 30000;
 
 const configFile = (env = process.env) => path.join(env.CLAUDE_CONFIG_DIR || os.homedir(), ".claude.json");
-const isOurs = e => e?.type === "http" && /^http:\/\/127\.0\.0\.1:\d+\/mcp$/.test(String(e.url || ""));
+const isOurs = e => e?.type === "http" && /^http:\/\/127\.0\.0\.1:\d+\/mcp$/.test(String(e.url || "")) && /^Bearer [0-9a-f]{48}$/.test(String(e.headers?.Authorization || ""));
 const same = (a, b) => a?.type === b.type && a.url === b.url && a.headers?.Authorization === b.headers.Authorization;
 
 function run(claude, args, input, env) {

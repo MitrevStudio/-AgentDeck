@@ -399,7 +399,7 @@ const orchestrator = createOrchestrator({
   fileSend: (from, to) => transfers.send({ from, to }),
   fileRows: () => transfers.list(),
   fileRead: (node, file, max) => transfers.readAll(node, file, max),
-  stopTerminal: id => stopTerm(id),
+  stopTerminal: (id, session) => stopTerm(id, session),
   stopSession: (node, agent, id) => (node ? links.call(node, "sessions.stop", { agent, id }, { timeout: 30000 }) : launch.stopSession(agent, id)),
   showSpace: key => { workspace.activateSpace(key); showManager(); },
   showTab: id => showTab(id),
@@ -530,14 +530,17 @@ function nodeOfTerm(id) {
   });
 }
 // Stop: the terminal ends on its computer, for every device that has it open.
-async function stopTerm(id) {
+async function stopTerm(id, session = "") {
   const node = nodeOfTerm(id);
   if (node === null) throw new HostError("invalidData");
   if (node !== "" && !links.online(node)) throw new HostError("offline");
   stoppedHere.add(id);
   setTimeout(() => stoppedHere.delete(id), 60000).unref?.();
-  if (node === "") return terminals.close(id) || true;
-  await links.call(node, "terminals.close", { id });
+  if (node === "") {
+    if (session && terminals.getTabs().find(x => x.id === id)?.sessionId !== session) throw new HostError("agentNotReady");
+    return terminals.close(id) || true;
+  }
+  await links.call(node, "terminals.close", { id, ...(session ? { session } : {}) });
   return true;
 }
 // Where a terminal with no pane here can open: a tab of its own, or on a side of a pane (a sidebar row dropped on it).
@@ -2028,7 +2031,7 @@ if (!app.requestSingleInstanceLock()) {
     // The command centre's tool server, before its terminal (restored or new) looks for it.
     await orchestrator.start().then(() => {
       // The user's own Claude Code sessions get its tools too (claude-mcp.js); not waited for.
-      require("./claude-mcp").register({ server: orchestrator.serverEntry(), claude: day.findClaude() })
+      require("./claude-mcp").register({ server: orchestrator.serverEntry(), claude: day.findClaude() || (process.platform === "win32" ? null : { file: "claude", pre: [] }) })
         .then(r => launchLog(`the command centre's tools in Claude Code: ${r}`), e => launchLog(`the command centre's tools were not added to Claude Code (${e.message})`));
     }).catch(e => console.error("The command centre could not start:", e.message));
     // Before the window: it shows the layout as soon as it is back (and updates as it comes).

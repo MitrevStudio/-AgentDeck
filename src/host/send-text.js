@@ -34,9 +34,13 @@ function createSendText({ terminals, liveSessions }) {
   const READY = ["idle", "waiting"];
   const isReady = async tabId => READY.includes(await stateOf(tabId));
   // One line (line breaks become spaces: an Enter inside would submit half of it), at most TEXT_MAX characters.
-  const toLine = text => (typeof text === "string" ? text.trim().slice(0, TEXT_MAX) : "").replace(/\s*\n\s*/g, " ");
-  // -> "sent", or "taken": the agent waited on a choice (a question's options, a permission) and its prompt took the
-  // text as it was typed - an option's number acts at once, with no Enter - so the agent already works on.
+  // No control characters either: a carriage return would submit, an escape would act on the agent's screen.
+  const toLine = text => (typeof text === "string" ? text.trim().slice(0, TEXT_MAX) : "").replace(/\s*\n\s*/g, " ").replace(/[\x00-\x1f\x7f]+/g, " ").trim();
+  // An answer to a choice: the number of one of its options, and nothing else.
+  const isChoice = line => /^[1-9]$/.test(line);
+  // -> "sent", or "taken": the agent waited on a choice (a question's options, a permission), the text was an option's
+  // number, and its prompt took that as it was typed - it acts at once, with no Enter - so the agent already works
+  // on. Any other text that finds the agent no longer waiting is not known to have arrived: agentStopped, as before.
   async function typeLine(tabId, text) {
     const line = toLine(text);
     if (!line) throw new HostError("invalidData");
@@ -51,7 +55,7 @@ function createSendText({ terminals, liveSessions }) {
       onLine = true;
       await sleep(ENTER_DELAY_MS);
       const now = await stateOf(tabId);
-      if (was === "waiting" && now === "busy") { onLine = false; return "taken"; }
+      if (was === "waiting" && now === "busy" && isChoice(line)) { onLine = false; return "taken"; }
       if (!READY.includes(now)) throw new HostError("agentStopped");
       terminals.type(tabId, "\r");
       onLine = false;
