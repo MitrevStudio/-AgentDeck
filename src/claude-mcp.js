@@ -6,7 +6,8 @@
 // The file is Claude Code's, and its sessions write it all the time: it is only read here. What changes it is Claude
 // Code itself (`claude mcp remove`, `claude mcp add-json`), the entry given on stdin - the token is in no command line.
 // An entry of that name that is not one of AgentDeck's (anything but an http server on this computer's loopback with
-// a token of the shape AgentDeck makes) is the user's own and stays as it is.
+// a token of the shape AgentDeck makes) is the user's own and stays as it is. Switched off in Settings (prefs.js
+// claudeTools), AgentDeck's entry is taken out again.
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -47,4 +48,14 @@ async function register({ server, claude, env = process.env }) {
   return "added";
 }
 
-module.exports = { register, configFile, NAME };
+// -> "absent" (none of AgentDeck's there), "removed", "noClaude".
+async function unregister({ claude, env = process.env }) {
+  let have = null;
+  try { have = JSON.parse(fs.readFileSync(configFile(env), "utf8"))?.mcpServers?.[NAME] ?? null; } catch {}
+  if (!have || !isOurs(have)) return "absent";
+  if (!claude) return "noClaude";
+  await run(claude, ["mcp", "remove", "--scope", "user", NAME], "", env);
+  return "removed";
+}
+
+module.exports = { register, unregister, configFile, NAME };

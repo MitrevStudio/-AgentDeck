@@ -328,7 +328,7 @@ It can list the projects and sessions of this computer and of the paired ones, s
 
 To speak a command, hold the edge-menu shortcut and release when finished, or use the menu's microphone button. The transcript goes to the command centre; Commands settings let you disable this or restrict the trigger to the microphone button.
 
-The centre resumes its own conversation on later starts. Its tools coordinate sessions rather than providing a general shell or file API. Your own Claude Code sessions on this computer get the same tools: on every start AgentDeck adds its server as `agentdeck` to Claude Code's user configuration (`claude mcp add-json --scope user`), so a session can start and steer other sessions, on other computers too. Remove it with `claude mcp remove --scope user agentdeck`; AgentDeck adds it again at its next start.
+The centre resumes its own conversation on later starts. Its tools coordinate sessions rather than providing a general shell or file API. Your own Claude Code sessions on this computer get the same tools: on every start AgentDeck adds its server as `agentdeck` to Claude Code's user configuration (`claude mcp add-json --scope user`), so a session can start and steer other sessions, on other computers too. Switch it off in **Settings -> Terminal -> Give my Claude Code sessions AgentDeck's tools** (on by default): AgentDeck then takes its entry out and only the command centre has the tools.
 
 > [!IMPORTANT]
 > Voice commands are actionable requests sent to the command centre. Review work in the visible agent terminals and use each CLI's permission controls.

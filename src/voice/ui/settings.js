@@ -113,6 +113,7 @@ function renderGeneral() {
   $("autoCompactTokens").title = getAutoCompactTip(general.autoCompactTokens);
   $("autoCompactTokens").disabled = !general.autoCompact;
   $("dayView").checked = general.dayView === true;
+  $("claudeTools").checked = general.claudeTools !== false;
   $("taskbarSection").hidden = general.windows !== true; // the Windows taskbar only
   $("taskbarMonitor").checked = general.taskbarMonitor === true;
   for (const id of ["taskbarNet", "taskbarCpu", "taskbarMemory"]) { $(id).checked = general[id] !== false; $(id).disabled = general.taskbarMonitor !== true; }
@@ -177,6 +178,7 @@ for (const [id, key] of [["uiLanguage", "language"], ["sessionsIn", "sessionsIn"
 $("edgeHandle").addEventListener("change", e => setPref("edgeHandle", e.target.checked));
 $("autoUpdate").addEventListener("change", e => setPref("autoUpdate", e.target.checked));
 $("newWindow").addEventListener("change", e => setPref("newWindow", e.target.checked));
+$("claudeTools").addEventListener("change", e => setPref("claudeTools", e.target.checked));
 // Switched on before any threshold was picked: the plan's recommended one.
 $("autoCompact").addEventListener("change", async e => {
   if (e.target.checked && !general.autoCompactChosen) await setPref("autoCompactTokens", AUTO_COMPACT_RECOMMENDED);

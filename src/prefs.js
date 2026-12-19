@@ -7,7 +7,7 @@
 //
 // events: "changed" (snapshot, keys) - keys lists what changed: "language", "theme", "edgeHandle", "autoUpdate",
 // "newWindow", "sessionsIn", "autoCompact", "autoCompactTokens", "terminalFontSize", "uiScale", "editor", "gitScope",
-// "agentLoad", "taskbarMonitor", "taskbarNet", "taskbarCpu", "taskbarMemory", "linksIn".
+// "agentLoad", "claudeTools", "taskbarMonitor", "taskbarNet", "taskbarCpu", "taskbarMemory", "linksIn".
 const { app, nativeTheme } = require("electron");
 const { EventEmitter } = require("node:events");
 const settings = require("./voice/settings");
@@ -47,6 +47,8 @@ state.taskbarMonitor = false;
 for (const key of TASKBAR_ITEMS) state[key] = true;
 // The Claude sessions' CPU and memory at the end of their rows in the Agents list (proc-stats.js).
 state.agentLoad = true;
+// The command centre's tools in the user's own Claude Code sessions too (claude-mcp.js), until switched off.
+state.claudeTools = true;
 
 // themeSource also gives native title bars and dialogs the chosen look: the theme's base (dark or light), or
 // "system", which follows Windows. It takes nothing else.
@@ -108,6 +110,7 @@ function load() {
   // Never on with nothing to show, nor outside Windows (there is no taskbar to lie on).
   state.taskbarMonitor = process.platform === "win32" && taskbar.show === true && TASKBAR_ITEMS.some(key => state[key]);
   state.agentLoad = ui.agentLoad !== false;
+  state.claudeTools = ui.claudeTools !== false;
   // null: not saved here yet (main carries the earlier choice over).
   state.notify = isObj(root.notify) && typeof root.notify.on === "boolean" ? root.notify.on : null;
   i18n.setLanguage(state.language, { dev: !app.isPackaged });
@@ -194,6 +197,7 @@ async function set(patch) {
     else change("taskbarMonitor", false);
   }
   change("agentLoad", patch.agentLoad);
+  change("claudeTools", patch.claudeTools);
   if (typeof patch.dayView === "boolean" && patch.dayView !== state.dayView) {
     state.dayView = patch.dayView;
     keys.push("dayView");
@@ -219,7 +223,7 @@ function setHandlePosition(x, display) {
 // In effect at once; a file that cannot be written is only logged. `hoverEdge: undefined` drops the former key.
 function save() {
   return settings.writeRoot({
-    ui: { language: state.language, theme: state.theme, autoUpdate: state.autoUpdate, scale: state.uiScale, editor: state.editor, agentLoad: state.agentLoad },
+    ui: { language: state.language, theme: state.theme, autoUpdate: state.autoUpdate, scale: state.uiScale, editor: state.editor, agentLoad: state.agentLoad, claudeTools: state.claudeTools },
     edgeHandle: { show: state.edgeHandle, x: Math.round(handleX * 10000) / 10000, display: handleDisplay ?? undefined },
     terminal: {
       newWindow: state.newWindow,

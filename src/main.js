@@ -2014,8 +2014,23 @@ function onPrefsChanged(p, keys) {
   if (keys.some(k => k.startsWith("taskbar"))) taskbarMonitor?.sync();
   if (keys.includes("uiScale") && managerWin && !managerWin.isDestroyed()) managerWin.webContents.setZoomFactor(p.uiScale);
   if (keys.includes("autoUpdate")) updater.setAuto(p.autoUpdate);
+  if (keys.includes("claudeTools")) syncClaudeTools();
   if (keys.includes("gitScope")) gitStatus.refresh({ reason: "scan" }).catch(err => console.error("Git status failed:", err.message)); // the repositories of the new scope
   buildTrayMenu();
+}
+
+// The command centre's tools in the user's own Claude Code sessions (claude-mcp.js): added while Settings has them on
+// (the default), taken out when switched off. One at a time, in the order asked for; never waited for.
+let claudeToolsDone = Promise.resolve();
+function syncClaudeTools() {
+  claudeToolsDone = claudeToolsDone.then(async () => {
+    const server = orchestrator.serverEntry();
+    if (!server) return;
+    const mcp = require("./claude-mcp");
+    const claude = day.findClaude() || (process.platform === "win32" ? null : { file: "claude", pre: [] });
+    const r = prefs.get().claudeTools ? await mcp.register({ server, claude }) : await mcp.unregister({ claude });
+    launchLog(`the command centre's tools in Claude Code: ${r}`);
+  }).catch(e => launchLog(`the command centre's tools in Claude Code could not be changed (${e.message})`));
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -2029,11 +2044,7 @@ if (!app.requestSingleInstanceLock()) {
     // The proxy settings, before anything goes online (requests made meanwhile wait for them).
     network.start();
     // The command centre's tool server, before its terminal (restored or new) looks for it.
-    await orchestrator.start().then(() => {
-      // The user's own Claude Code sessions get its tools too (claude-mcp.js); not waited for.
-      require("./claude-mcp").register({ server: orchestrator.serverEntry(), claude: day.findClaude() || (process.platform === "win32" ? null : { file: "claude", pre: [] }) })
-        .then(r => launchLog(`the command centre's tools in Claude Code: ${r}`), e => launchLog(`the command centre's tools were not added to Claude Code (${e.message})`));
-    }).catch(e => console.error("The command centre could not start:", e.message));
+    await orchestrator.start().then(syncClaudeTools).catch(e => console.error("The command centre could not start:", e.message));
     // Before the window: it shows the layout as soon as it is back (and updates as it comes).
     restoring = restoreWorkspace();
     registerIpc();
