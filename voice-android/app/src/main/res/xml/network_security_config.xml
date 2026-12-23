@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Plain ws:// has to be allowed. The computers and the relay are dialled by an address on the user's own network, for
+    which nobody issues a TLS certificate; what travels inside is encrypted and authenticated end to end by the link's
+    own Noise XX handshake, with keys exchanged when the phone was paired. The app opens no other connection of its
+    own: the audio goes by WebRTC (DTLS-SRTP), and there is no HTTP request to anyone.
+-->
+<network-security-config xmlns:tools="http://schemas.android.com/tools">
+    <base-config cleartextTrafficPermitted="true" tools:ignore="InsecureBaseConfiguration" />
+</network-security-config>

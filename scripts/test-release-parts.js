@@ -110,6 +110,7 @@ try {
     [{ "mobile/scripts/xcode.mjs": "// more\n" }, ["ios"]],
     [{ "mobile/scripts/ios-signing.mjs": "// new\n" }, ["ios"]],
     [{ "mobile/scripts/serve.mjs": "// new\n" }, []],
+    [{ "voice-android/app/build.gradle.kts": "// new\n" }, []],
     [{ "src/renderer.js": null }, ["desktop"]],
     // A path nobody has placed yet builds everything.
     [{ "tools/new-thing.js": "// new\n" }, ["desktop", "android", "ios", "relay"]],

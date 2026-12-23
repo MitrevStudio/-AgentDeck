@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">AgentDeck Voice</string>
+    <string name="tile_label">AgentDeck: talk</string>
+
+    <!-- The large word on the screen -->
+    <string name="face_idle">Ready</string>
+    <string name="face_connecting">Connecting</string>
+    <string name="face_listening">Listening</string>
+    <string name="face_working">Working</string>
+    <string name="face_confirm">Yes or no?</string>
+    <string name="face_standby">Waiting</string>
+    <string name="face_muted">Muted</string>
+    <string name="face_held">On hold</string>
+    <string name="face_link_lost">Computer not reachable</string>
+    <string name="face_reconnecting">Reconnecting</string>
+    <string name="face_ending">Ending</string>
+
+    <!-- What the next tap does -->
+    <string name="hint_idle">Tap to talk</string>
+    <string name="hint_talking">Tap to mute, hold to end</string>
+    <string name="hint_standby">Just speak. Tap to mute, hold to end</string>
+    <string name="hint_muted">Tap to unmute, hold to end</string>
+    <string name="hint_held">Another app is using the sound. Tap to go on</string>
+    <string name="hint_link_lost">Looking for it. The conversation ends if it does not come back soon</string>
+    <string name="hint_error">Tap to try again</string>
+    <string name="hint_busy">Tap to take it over</string>
+    <string name="hint_permission">Tap to allow the microphone</string>
+    <string name="hint_pair">Tap to pair</string>
+
+    <string name="action_start">Start talking</string>
+    <string name="action_retry">Try again</string>
+    <string name="action_take_over">Take the conversation over</string>
+    <string name="action_mute">Mute</string>
+    <string name="action_unmute">Unmute</string>
+    <string name="action_go_on">Go on</string>
+    <string name="action_end">End</string>
+    <string name="action_settings">Settings</string>
+    <string name="action_back">Back</string>
+
+    <!-- Shown and spoken when something is wrong -->
+    <string name="problem_not_paired">This phone is not paired with a computer yet.</string>
+    <string name="problem_microphone_permission">The app needs permission to use the microphone.</string>
+    <string name="problem_microphone">The microphone could not be opened. Another app may be using it.</string>
+    <string name="problem_no_network">There is no internet connection.</string>
+    <string name="problem_offline">The computer is not reachable. Check that it is on and AgentDeck is running.</string>
+    <string name="problem_outdated">AgentDeck on the computer needs an update.</string>
+    <string name="face_deaf">The microphone is silent</string>
+    <string name="hint_deaf">Another app may be using it, or it is switched off in the phone\'s settings</string>
+    <string name="problem_app_outdated">This app needs an update to talk to that computer.</string>
+    <string name="problem_wrong_computer">Another computer answers at that address. Pair the phone again.</string>
+    <string name="problem_no_relay">This phone reached the computer through another one, and that one is no longer paired. Pair again.</string>
+    <string name="problem_locked">Unlock the phone to start talking.</string>
+    <string name="problem_keys">The saved pairing cannot be read. Restart the phone. If that does not help, pair it again.</string>
+    <string name="problem_sound_taken">Another app took the sound, so I ended the conversation.</string>
+    <string name="problem_microphone_silent">I cannot hear you: the microphone gives no sound. Another app may be using it, or it is switched off in the phone\'s settings.</string>
+    <string name="problem_not_allowed">That computer does not let this phone control it. Allow it in AgentDeck, under Settings, Computers.</string>
+    <string name="problem_unavailable">Live Mode is not available on that computer.</string>
+    <string name="problem_no_key">There is no working OpenAI key on the computer. Set it in AgentDeck, under Settings, Live Mode.</string>
+    <string name="problem_busy">A conversation is already on somewhere else. Tap once more to take it over.</string>
+    <string name="problem_phone_call">There is a phone call. Try again after it.</string>
+    <string name="problem_open_app">Open the app to start talking. Android does not let it use the microphone from here.</string>
+    <string name="problem_audio">The voice connection failed. The network may be blocking it.</string>
+    <string name="problem_link_timeout">The computer did not come back. I ended the conversation.</string>
+    <string name="problem_ended_there">The conversation has already ended on the computer.</string>
+    <string name="problem_unpaired">The computer no longer knows this phone. Pair it again.</string>
+    <string name="problem_failed">The conversation could not go on.</string>
+
+    <string name="ended_idle">The conversation ended because nobody was talking.</string>
+    <string name="ended_time">The conversation reached its time limit.</string>
+    <string name="ended_sleep">The conversation ended because the computer went to sleep.</string>
+    <string name="ended_computer">The conversation was ended from the computer.</string>
+    <string name="ended_quit">AgentDeck was closed on the computer.</string>
+    <string name="ended_moved">The conversation moved to another device.</string>
+
+    <string name="notice_finished">Session %1$s has an answer.</string>
+    <string name="notice_finished_unnamed">A session has an answer.</string>
+    <string name="notice_waiting">Session %1$s is waiting for you.</string>
+    <string name="notice_waiting_unnamed">A session is waiting for you.</string>
+    <plurals name="notice_finished_many">
+        <item quantity="one">%1$d session has an answer.</item>
+        <item quantity="other">%1$d sessions have answers.</item>
+    </plurals>
+    <plurals name="notice_waiting_many">
+        <item quantity="one">%1$d session is waiting for you.</item>
+        <item quantity="other">%1$d sessions are waiting for you.</item>
+    </plurals>
+    <string name="said_paired">Paired with %1$s. Tap to talk.</string>
+
+    <!-- Notification -->
+    <string name="channel_name">Conversation</string>
+    <string name="channel_text">Shown while a conversation is on or the app waits in the background</string>
+    <string name="standby_title">Standing by</string>
+    <string name="standby_text">Tap to talk</string>
+
+    <!-- Pairing -->
+    <string name="setup_title">Pair with your computer</string>
+    <string name="setup_where">On the computer open AgentDeck: Settings, Computers, Phones, Add a phone.</string>
+    <string name="setup_scan">Scan the QR code</string>
+    <string name="setup_paste">Paste the code</string>
+    <string name="setup_paste_empty">There is no pairing code on the clipboard. Its text starts with AGENTDECK-PAIR.</string>
+    <string name="setup_manual">Address and code</string>
+    <string name="setup_address">Address</string>
+    <string name="setup_address_example">192.0.2.10:7421</string>
+    <string name="setup_code">Code</string>
+    <string name="setup_pair">Pair</string>
+    <string name="setup_bad_address">Enter an address, for example 192.0.2.10:7421.</string>
+    <string name="setup_pairing">Pairing…</string>
+    <string name="setup_choose">Which computer do you want to talk to?</string>
+    <string name="setup_name_unknown">Computer</string>
+    <string name="scan_title">Point the camera at the QR code</string>
+    <string name="scan_help">Hold the phone about 30 centimetres from the screen. You will hear a sound when it is read.</string>
+    <string name="scan_no_camera">The camera is not available. Allow it in the phone\'s settings, or paste the code.</string>
+
+    <string name="pair_wrong_code">The code is wrong.</string>
+    <string name="pair_expired">The code has expired. Make a new one on the computer.</string>
+    <string name="pair_later">Too many attempts. Try again in a few minutes.</string>
+    <string name="pair_unproven">What answered there is not the computer from the code.</string>
+    <string name="pair_invalid">That is not an AgentDeck pairing code, or it is from another version.</string>
+    <string name="pair_unreachable">There is no answer at that address. Is the phone on the same network?</string>
+    <string name="pair_failed">Pairing failed. Try with a new code.</string>
+
+    <!-- Settings -->
+    <string name="settings_computer">Computer</string>
+    <string name="settings_online">connected</string>
+    <string name="settings_offline">not connected</string>
+    <string name="settings_add">Pair another computer</string>
+    <string name="settings_forget">Forget</string>
+    <string name="settings_forget_named">Forget %1$s</string>
+    <string name="settings_forget_ask">Forget %1$s? To talk to it again you will have to pair the phone again.</string>
+    <string name="settings_cancel">Cancel</string>
+    <string name="settings_start">Starting</string>
+    <string name="settings_open">Start when the app opens</string>
+    <string name="settings_lock">Start on a locked phone</string>
+    <string name="settings_lock_text">Anyone holding the phone can then talk to your computer</string>
+    <string name="settings_headset">Headset button</string>
+    <string name="settings_headset_text">Keeps the app waiting in the background so that the button starts a conversation</string>
+    <string name="settings_assistant">Set as the phone\'s assistant</string>
+    <string name="settings_assistant_text">For the assistant gesture and the long press of a headset</string>
+    <string name="settings_between">Between conversations</string>
+    <string name="settings_notices">Say when a session answers</string>
+    <string name="settings_notices_text">Only its title, with the phone\'s own voice</string>
+    <string name="settings_feedback">Sounds</string>
+    <string name="settings_volume">Volume of the signals</string>
+    <string name="settings_haptics">Vibration</string>
+    <string name="settings_language">Language</string>
+    <string name="settings_language_system">As the phone</string>
+    <string name="settings_version">Version %1$s</string>
+    <!-- On watch: no conversation, the computer wakes the phone when a session has an answer -->
+    <string name="face_watch">On watch</string>
+    <string name="hint_watch">Tap to talk, hold to stop watching.</string>
+    <string name="action_end_watch">Stop watching</string>
+    <plurals name="watch_awaited">
+        <item quantity="one">I will wake you when %1$d session answers.</item>
+        <item quantity="other">I will wake you when any of %1$d sessions answers.</item>
+    </plurals>
+    <string name="watch_all">I will wake you when any session answers.</string>
+    <string name="watch_none">No session is working for you now.</string>
+    <string name="watch_link_lost">I keep looking for it. Until it is back I cannot wake you.</string>
+    <string name="watch_no_microphone">Open the app: until then I can only say which session answered.</string>
+    <string name="ended_watch">I am no longer watching the sessions.</string>
+    <string name="settings_watch">Wait for free</string>
+    <string name="settings_watch_text">When nobody speaks the conversation closes and costs nothing. The phone wakes by itself when a session answers</string>
+    <string name="settings_watch_after">After how long without speech</string>
+    <plurals name="settings_seconds">
+        <item quantity="one">%1$d second</item>
+        <item quantity="other">%1$d seconds</item>
+    </plurals>
+    <string name="settings_brief">Start with what is new</string>
+    <string name="settings_brief_text">One sentence: how many sessions finished and how many wait for you</string>
+</resources>

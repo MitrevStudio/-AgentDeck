@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tile_label">AgentDeck: говори</string>
+
+    <string name="face_idle">Готово</string>
+    <string name="face_connecting">Свързвам се</string>
+    <string name="face_listening">Слушам</string>
+    <string name="face_working">Работя</string>
+    <string name="face_confirm">Да или не?</string>
+    <string name="face_standby">Чакам</string>
+    <string name="face_muted">Микрофонът е спрян</string>
+    <string name="face_held">На изчакване</string>
+    <string name="face_link_lost">Няма връзка с компютъра</string>
+    <string name="face_reconnecting">Свързвам се отново</string>
+    <string name="face_ending">Приключвам</string>
+
+    <string name="hint_idle">Докосни и говори</string>
+    <string name="hint_talking">Докосни, за да спреш микрофона. Задръж за край</string>
+    <string name="hint_standby">Просто говори. Докосни, за да спреш микрофона. Задръж за край</string>
+    <string name="hint_muted">Докосни, за да пуснеш микрофона. Задръж за край</string>
+    <string name="hint_held">Друго приложение ползва звука. Докосни, за да продължим</string>
+    <string name="hint_link_lost">Търся го. Ако не се върне скоро, разговорът ще приключи</string>
+    <string name="hint_error">Докосни, за да опиташ пак</string>
+    <string name="hint_busy">Докосни, за да го поемеш тук</string>
+    <string name="hint_permission">Докосни, за да разрешиш микрофона</string>
+    <string name="hint_pair">Докосни, за да сдвоиш</string>
+
+    <string name="action_start">Започни разговор</string>
+    <string name="action_retry">Опитай пак</string>
+    <string name="action_take_over">Поеми разговора</string>
+    <string name="action_mute">Спри микрофона</string>
+    <string name="action_unmute">Пусни микрофона</string>
+    <string name="action_go_on">Продължи</string>
+    <string name="action_end">Край</string>
+    <string name="action_settings">Настройки</string>
+    <string name="action_back">Назад</string>
+
+    <string name="problem_not_paired">Телефонът още не е сдвоен с компютър.</string>
+    <string name="problem_microphone_permission">Приложението има нужда от разрешение за микрофона.</string>
+    <string name="problem_microphone">Микрофонът не се отвори. Може би го ползва друго приложение.</string>
+    <string name="problem_no_network">Няма връзка с интернет.</string>
+    <string name="problem_offline">Не намирам компютъра. Провери дали е включен и дали AgentDeck работи.</string>
+    <string name="problem_outdated">AgentDeck на компютъра трябва да се обнови.</string>
+    <string name="face_deaf">Микрофонът не дава звук</string>
+    <string name="hint_deaf">Може би го ползва друго приложение или е изключен в настройките на телефона</string>
+    <string name="problem_app_outdated">Приложението трябва да се обнови, за да говори с този компютър.</string>
+    <string name="problem_wrong_computer">На този адрес отговаря друг компютър. Сдвои телефона отново.</string>
+    <string name="problem_no_relay">Телефонът стигаше до компютъра през друг компютър, който вече не е сдвоен. Сдвои отново.</string>
+    <string name="problem_locked">Отключи телефона, за да говорим.</string>
+    <string name="problem_keys">Запазеното сдвояване не може да се прочете. Рестартирай телефона. Ако не помогне, сдвои го отново.</string>
+    <string name="problem_sound_taken">Друго приложение взе звука и приключих разговора.</string>
+    <string name="problem_microphone_silent">Не те чувам: микрофонът не дава звук. Може би го ползва друго приложение или е изключен в настройките на телефона.</string>
+    <string name="problem_not_allowed">Компютърът не позволява на този телефон да го управлява. Разреши го в AgentDeck, в Настройки, Компютри.</string>
+    <string name="problem_unavailable">На този компютър няма Live Mode.</string>
+    <string name="problem_no_key">На компютъра няма работещ ключ за OpenAI. Въведи го в AgentDeck, в Настройки, Live Mode.</string>
+    <string name="problem_busy">Вече има разговор на друго място. Докосни още веднъж, за да го поемеш тук.</string>
+    <string name="problem_phone_call">В момента има телефонен разговор. Опитай след него.</string>
+    <string name="problem_open_app">Отвори приложението, за да говорим. Оттук Android не му дава микрофона.</string>
+    <string name="problem_audio">Гласовата връзка не се получи. Може би мрежата я спира.</string>
+    <string name="problem_link_timeout">Компютърът не се върна. Приключих разговора.</string>
+    <string name="problem_ended_there">Разговорът вече е приключил на компютъра.</string>
+    <string name="problem_unpaired">Компютърът вече не познава този телефон. Сдвои го отново.</string>
+    <string name="problem_failed">Разговорът не можа да продължи.</string>
+
+    <string name="ended_idle">Разговорът приключи, защото никой не говореше.</string>
+    <string name="ended_time">Разговорът стигна ограничението си за време.</string>
+    <string name="ended_sleep">Разговорът приключи, защото компютърът заспа.</string>
+    <string name="ended_computer">Разговорът беше прекратен от компютъра.</string>
+    <string name="ended_quit">AgentDeck беше затворен на компютъра.</string>
+    <string name="ended_moved">Разговорът се премести на друго устройство.</string>
+
+    <string name="notice_finished">Сесия %1$s отговори.</string>
+    <string name="notice_finished_unnamed">Една сесия отговори.</string>
+    <string name="notice_waiting">Сесия %1$s те чака.</string>
+    <string name="notice_waiting_unnamed">Една сесия те чака.</string>
+    <plurals name="notice_finished_many">
+        <item quantity="one">%1$d сесия отговори.</item>
+        <item quantity="other">%1$d сесии отговориха.</item>
+    </plurals>
+    <plurals name="notice_waiting_many">
+        <item quantity="one">%1$d сесия те чака.</item>
+        <item quantity="other">%1$d сесии те чакат.</item>
+    </plurals>
+    <string name="said_paired">Сдвоено с %1$s. Докосни екрана и говори.</string>
+
+    <string name="channel_name">Разговор</string>
+    <string name="channel_text">Показва се, докато тече разговор или приложението чака във фона</string>
+    <string name="standby_title">На разположение</string>
+    <string name="standby_text">Докосни и говори</string>
+
+    <string name="setup_title">Сдвои с компютъра си</string>
+    <string name="setup_where">На компютъра отвори AgentDeck: Настройки, Компютри, Телефони, Добави телефон.</string>
+    <string name="setup_scan">Сканирай QR кода</string>
+    <string name="setup_paste">Постави кода</string>
+    <string name="setup_paste_empty">В клипборда няма код за сдвояване. Текстът му започва с AGENTDECK-PAIR.</string>
+    <string name="setup_manual">Адрес и код</string>
+    <string name="setup_address">Адрес</string>
+    <string name="setup_address_example">192.0.2.10:7421</string>
+    <string name="setup_code">Код</string>
+    <string name="setup_pair">Сдвои</string>
+    <string name="setup_bad_address">Въведи адрес, например 192.0.2.10:7421.</string>
+    <string name="setup_pairing">Сдвоявам…</string>
+    <string name="setup_choose">С кой компютър искаш да говориш?</string>
+    <string name="setup_name_unknown">Компютър</string>
+    <string name="scan_title">Насочи камерата към QR кода</string>
+    <string name="scan_help">Дръж телефона на около 30 сантиметра от екрана. Ще чуеш звук, когато кодът е прочетен.</string>
+    <string name="scan_no_camera">Няма достъп до камерата. Разреши я от настройките на телефона или постави кода.</string>
+
+    <string name="pair_wrong_code">Кодът е грешен.</string>
+    <string name="pair_expired">Кодът е изтекъл. Направи нов на компютъра.</string>
+    <string name="pair_later">Твърде много опити. Опитай пак след няколко минути.</string>
+    <string name="pair_unproven">Отсреща не отговаря компютърът от кода.</string>
+    <string name="pair_invalid">Това не е код за сдвояване от AgentDeck или е от друга версия.</string>
+    <string name="pair_unreachable">На този адрес никой не отговаря. Телефонът в същата мрежа ли е?</string>
+    <string name="pair_failed">Сдвояването не стана. Опитай с нов код.</string>
+
+    <string name="settings_computer">Компютър</string>
+    <string name="settings_online">свързан</string>
+    <string name="settings_offline">няма връзка</string>
+    <string name="settings_add">Сдвои друг компютър</string>
+    <string name="settings_forget">Забрави</string>
+    <string name="settings_forget_named">Забрави %1$s</string>
+    <string name="settings_forget_ask">Да забравя ли %1$s? За да говориш пак с него, ще трябва да сдвоиш телефона отново.</string>
+    <string name="settings_cancel">Отказ</string>
+    <string name="settings_start">Започване</string>
+    <string name="settings_open">Започвай при отваряне</string>
+    <string name="settings_lock">Започвай и при заключен телефон</string>
+    <string name="settings_lock_text">Така всеки, който държи телефона, може да говори с компютъра ти</string>
+    <string name="settings_headset">Бутонът на слушалките</string>
+    <string name="settings_headset_text">Приложението чака във фона, за да започва разговор с бутона</string>
+    <string name="settings_assistant">Направи го асистент на телефона</string>
+    <string name="settings_assistant_text">За жеста за асистент и дългото натискане на слушалките</string>
+    <string name="settings_between">Между разговорите</string>
+    <string name="settings_notices">Казвай, когато сесия отговори</string>
+    <string name="settings_notices_text">Само заглавието ѝ, с гласа на телефона</string>
+    <string name="settings_feedback">Звуци</string>
+    <string name="settings_volume">Сила на сигналите</string>
+    <string name="settings_haptics">Вибрация</string>
+    <string name="settings_language">Език</string>
+    <string name="settings_language_system">Като на телефона</string>
+    <string name="settings_version">Версия %1$s</string>
+    <string name="face_watch">На пост</string>
+    <string name="hint_watch">Докосни и говори. Задръж, за да спра да следя.</string>
+    <string name="action_end_watch">Спри да следиш</string>
+    <plurals name="watch_awaited">
+        <item quantity="one">Ще те събудя, когато %1$d сесия отговори.</item>
+        <item quantity="other">Ще те събудя, когато някоя от %1$d сесии отговори.</item>
+    </plurals>
+    <string name="watch_all">Ще те събудя, когато някоя сесия отговори.</string>
+    <string name="watch_none">В момента никоя сесия не работи за теб.</string>
+    <string name="watch_link_lost">Търся го. Докато не се върне, не мога да те събудя.</string>
+    <string name="watch_no_microphone">Отвори приложението. Дотогава мога само да кажа коя сесия е отговорила.</string>
+    <string name="ended_watch">Вече не следя сесиите.</string>
+    <string name="settings_watch">Чакай безплатно</string>
+    <string name="settings_watch_text">Когато никой не говори, разговорът се затваря и не струва нищо. Телефонът се събужда сам, когато сесия отговори</string>
+    <string name="settings_watch_after">След колко време без говор</string>
+    <plurals name="settings_seconds">
+        <item quantity="one">%1$d секунда</item>
+        <item quantity="other">%1$d секунди</item>
+    </plurals>
+    <string name="settings_brief">Започвай с новото</string>
+    <string name="settings_brief_text">С едно изречение: колко сесии са готови и колко те чакат</string>
+</resources>

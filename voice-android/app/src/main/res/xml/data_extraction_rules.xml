@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Nothing leaves for a backup or another phone: the keys would not open there, and the pairing is this phone's. -->
+<data-extraction-rules>
+    <cloud-backup><exclude domain="root" /><exclude domain="sharedpref" /><exclude domain="file" /><exclude domain="database" /><exclude domain="external" /></cloud-backup>
+    <device-transfer><exclude domain="root" /><exclude domain="sharedpref" /><exclude domain="file" /><exclude domain="database" /><exclude domain="external" /></device-transfer>
+</data-extraction-rules>

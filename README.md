@@ -794,7 +794,7 @@ A release builds only the parts that changed. There are four: the desktop app (W
 | The phone app only (`mobile/`) | Android and iPhone apps; `mobile/android` alone only Android, `mobile/ios` alone only the iPhone app |
 | Code both bundle (the files of `src/` the phone's page imports, such as `src/mesh/noise.js`) | Everything that bundles it |
 | The relay only (`host/bin`, `host/Dockerfile`, `host/package*.json`) | The Docker image |
-| Docs, tests, `scripts/`, the workflows | Nothing: no version, no tag, no release. The commits are part of the next release |
+| Docs, tests, `scripts/`, the workflows, the voice app (`voice-android/`, built by hand for now) | Nothing: no version, no tag, no release. The commits are part of the next release |
 | A path the script does not know | Everything |
 
 All parts share one line of versions; a part that is not built skips that version. The commit messages still decide whether there is a version at all: a push of only `docs:` or `chore:` commits releases nothing, whatever it touches, and its changes wait for the next `fix:` or `feat:`.

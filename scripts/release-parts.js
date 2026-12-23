@@ -21,6 +21,7 @@
 //   - android, ios: mobile/ (each without the other's project and scripts), and the files of the root that the
 //     page imports - followed from mobile/src/main.js, so a change in src/mesh that the phone does not bundle
 //     builds no phone app. The root's package-lock.json counts only when a package of those files changed in it.
+//   - voice-android/, the app that only talks, goes into nothing yet: it is built by hand.
 //   - docs, tests, the workflows and the tools around them go into nothing.
 //   - a path this file does not know builds everything.
 //
@@ -43,6 +44,7 @@ function partsOfPath(file) {
   if (file.endsWith(".md") || under(file, "docs") || under(file, ".github") || under(file, "scripts")) return [];
   if (["LICENSE", ".gitignore", ".releaserc.json", "host/install.sh", "host/docker-compose.yml"].includes(file)) return [];
 
+  if (under(file, "voice-android")) return [];
   if (under(file, "mobile")) {
     if (["mobile/.gitignore", "mobile/scripts/serve.mjs"].includes(file)) return []; // serve.mjs: the page in a browser, for development
     if (under(file, "mobile/android") || /^mobile\/scripts\/(gradle|play-[^/]*)\.mjs$/.test(file)) return ["android"];
