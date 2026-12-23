@@ -126,8 +126,7 @@ function readQuestion(pending, live) {
   if (!Array.isArray(pending)) return { question: waitingFor, options: null, ask: { ...base, why: WHY_REMOTE } };
   const asked = pending.findLast(c => c.name === "AskUserQuestion" && questionsOf(c.input).length);
   // A plain question only when nothing else is open beside it: with another tool call still without its result, the
-  // prompt on the screen may be that call's permission, and an answer typed into it would approve it. The tools take
-  // kind "question" as the one case where answering needs no yes of the user (tools/index.js approvalOf).
+  // prompt on the screen may be that call's permission, and an answer typed into it would approve it.
   if (asked && pending.some(c => c.name !== "AskUserQuestion")) return { question: waitingFor, options: null, ask: { ...base, why: WHY_SCREEN } };
   if (asked) {
     const questions = questionsOf(asked.input), q = questions[0];

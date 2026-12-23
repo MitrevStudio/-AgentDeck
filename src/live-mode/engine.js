@@ -1567,6 +1567,7 @@ function createEngine(deps = {}) {
     send(P.userMessage(`[From the application - a button on the screen, not the user's spoken words] ${asked}`, ids("app")));
     busy("");
     runBackend();
+    try { toolbox?.conversation?.userActed?.(); } catch {}
     send(P.thinkingAppend("The user pressed a button on the screen; the backend is handling it.", ids("app-note")));
     return { ok: true };
   }
@@ -1729,6 +1730,8 @@ function createEngine(deps = {}) {
     const id = ids("announce");
     sent = { id, items, at: now(), delivered: false };
     for (const item of items) announced.set(item.key, item.stamp);
+    // These are a session's words, and nobody asked for them now: nothing is done on them before the user speaks.
+    try { toolbox?.conversation?.unasked?.(); } catch {}
     if (!direct.length) return void send(P.commentaryAppend(announcementText(items), id));
     for (const { kind, text } of tellAnswers(direct.map(i => ({ type: i.type, title: i.title, project: i.project, answer: i.news.answer })))) {
       send(kind === "thinking" ? P.thinkingAppend(text, ids("news")) : P.commentaryAppend(text, id));

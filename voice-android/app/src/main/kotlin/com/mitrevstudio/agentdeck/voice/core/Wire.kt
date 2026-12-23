@@ -19,13 +19,14 @@ data class News(val waiting: Boolean, val title: String)
 object Wire {
     const val VERSION = 1
 
-    fun start(sdp: String, muted: Boolean, locale: String, output: Output, takeover: Boolean, watchAfterS: Int? = null, brief: Boolean = false, wake: String? = null) = buildJsonObject {
+    fun start(sdp: String, muted: Boolean, locale: String, output: Output, takeover: Boolean, watchAfterS: Int? = null, brief: Boolean = false, wake: String? = null, locked: Boolean = false) = buildJsonObject {
         put("v", VERSION)
         put("sdp", sdp)
         put("muted", muted)
         put("locale", locale)
         put("output", output.wire)
         if (takeover) put("takeover", true)
+        if (locked) put("locked", true)
         // A computer that knows no watch passes over these.
         if (watchAfterS != null) put("watch", buildJsonObject { put("after", watchAfterS) })
         if (wake != null) put("wake", wake) else if (brief) put("brief", true)
@@ -37,13 +38,14 @@ object Wire {
         put("sdp", sdp)
     }
 
-    /** [request]: which offer this connection answers to, null for the one sent with the start. */
-    fun peer(conversation: String, request: JsonElement?, ice: String, connection: String, muted: Boolean) = buildJsonObject {
+    /** [request]: which offer this connection answers to, null for the one sent with the start. [unlocked]: the phone, locked at the start, is so no more. */
+    fun peer(conversation: String, request: JsonElement?, ice: String, connection: String, muted: Boolean, unlocked: Boolean = false) = buildJsonObject {
         put("conversation", conversation)
         if (request != null) put("request", request)
         put("ice", ice)
         put("connection", connection)
         put("muted", muted)
+        if (unlocked) put("locked", false)
     }
 
     fun mute(conversation: String, on: Boolean) = buildJsonObject { put("conversation", conversation); put("on", on) }

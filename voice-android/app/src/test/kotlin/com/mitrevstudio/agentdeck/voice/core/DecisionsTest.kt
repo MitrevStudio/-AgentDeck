@@ -11,16 +11,17 @@ class ArrivalTest {
     private val main = "android.intent.action.MAIN"
 
     @Test fun `opening the app is not asking to talk`() {
-        assertEquals(Arrival.OPENED, Arrival.of(main, launcher = true, fromHistory = false))
-        assertEquals("the notification's body", Arrival.LOOK, Arrival.of(null, launcher = false, fromHistory = false))
+        assertEquals(Arrival.OPENED, Arrival.of(main, launcher = true, fromHistory = false, own = false))
+        assertEquals("the notification's body", Arrival.LOOK, Arrival.of(null, launcher = false, fromHistory = false, own = false))
     }
     @Test fun `only what is known starts anything`() {
-        for (a in listOf("android.intent.action.VIEW", "android.intent.action.SEND", main, "", "x")) assertEquals(a, Arrival.LOOK, Arrival.of(a, launcher = false, fromHistory = false))
+        for (a in listOf("android.intent.action.VIEW", "android.intent.action.SEND", main, "", "x")) assertEquals(a, Arrival.LOOK, Arrival.of(a, launcher = false, fromHistory = false, own = true))
         for (a in listOf(Arrival.TALK_ACTION, "android.intent.action.ASSIST", "android.intent.action.VOICE_COMMAND")) {
-            assertEquals(a, Arrival.TALK, Arrival.of(a, launcher = false, fromHistory = false))
-            assertEquals("not again from the recent apps", Arrival.LOOK, Arrival.of(a, launcher = false, fromHistory = true))
+            assertEquals(a, Arrival.TALK, Arrival.of(a, launcher = false, fromHistory = false, own = true))
+            assertEquals("another app starts at most, and unmutes nothing", Arrival.START, Arrival.of(a, launcher = false, fromHistory = false, own = false))
+            assertEquals("not again from the recent apps", Arrival.LOOK, Arrival.of(a, launcher = false, fromHistory = true, own = true))
         }
-        assertEquals(Arrival.START, Arrival.of(Arrival.START_ACTION, launcher = false, fromHistory = false))
+        assertEquals(Arrival.START, Arrival.of(Arrival.START_ACTION, launcher = false, fromHistory = false, own = true))
     }
 }
 

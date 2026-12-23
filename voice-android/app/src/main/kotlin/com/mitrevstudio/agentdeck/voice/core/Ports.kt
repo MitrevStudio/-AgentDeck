@@ -76,6 +76,8 @@ interface Conditions {
     val networkUp: Boolean
     /** The phone is locked and the user does not want conversations started on it then. */
     val lockedOut: Boolean
+    /** The phone is locked now: the computer then does nothing critical, and types in no terminal. */
+    val locked: Boolean
     /** There is a pairing, but the phone's store of keys does not open. */
     val keysUnreadable: Boolean
     /** "bg" or "en". */

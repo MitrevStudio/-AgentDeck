@@ -65,6 +65,7 @@ class FakePhone : Conditions, AudioCallFactory, AudioSession, Feedback, Awake, W
     override var microphoneAllowed = true
     override var networkUp = true
     override var lockedOut = false
+    override var locked = false
     override var keysUnreadable = false
     override var locale = "bg"
     override var output = Output.SPEAKER

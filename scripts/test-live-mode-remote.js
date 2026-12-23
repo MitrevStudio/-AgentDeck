@@ -149,13 +149,13 @@ test("start answers with OpenAI's own answer; muted opens it muted; nothing is s
 
 test("what a phone sends is looked at", async () => {
   const w = desk();
-  for (const bad of [{ v: 2 }, { sdp: "" }, { sdp: 5 }, { sdp: "hello" }, { sdp: "v=0\r\nm=video 9 x\r\n" }, { sdp: `${OFFER}${"a".repeat(SDP_MAX)}` }, { muted: "no" }, { locale: "xx" }, { output: "tv" }, { takeover: 1 }]) {
+  for (const bad of [{ v: 2 }, { sdp: "" }, { sdp: 5 }, { sdp: "hello" }, { sdp: "v=0\r\nm=video 9 x\r\n" }, { sdp: `${OFFER}${"a".repeat(SDP_MAX)}` }, { muted: "no" }, { locale: "xx" }, { output: "tv" }, { takeover: 1 }, { locked: "yes" }]) {
     await assert.rejects(w.call(A, "voice.start", { ...START, ...bad }), code("invalidData"), JSON.stringify(bad).slice(0, 60));
   }
   await assert.rejects(w.call(A, "voice.start", null), code("invalidData"));
   assert.equal(w.openai.requests.length, 0, "none of it reached OpenAI");
   const conversation = await w.begin();
-  const bads = { "voice.offer": [{ request: -1, sdp: OFFER }, { request: 1, sdp: "x" }, { request: 7, sdp: OFFER }], "voice.peer": [{ ice: 5 }, { ice: "A B" }, { muted: 1 }, { error: {} }, { error: "e".repeat(1001) }],
+  const bads = { "voice.offer": [{ request: -1, sdp: OFFER }, { request: 1, sdp: "x" }, { request: 7, sdp: OFFER }], "voice.peer": [{ ice: 5 }, { ice: "A B" }, { muted: 1 }, { locked: 0 }, { error: {} }, { error: "e".repeat(1001) }],
     "voice.mute": [{}, { on: "yes" }], "voice.text": [{}, { text: " " }, { text: "a".repeat(4001) }], "voice.action": [{}, { viewId: "x" }, { viewId: "x", action: "yes", value: 5 }], "voice.resume": [{}, { seq: -1 }, { seq: 1.5 }, { seq: 10_000 }] };
   for (const [m, list] of Object.entries(bads)) for (const bad of list) await assert.rejects(w.call(A, m, { conversation, ...bad }), code("invalidData"), `${m} ${JSON.stringify(bad).slice(0, 60)}`);
   await assert.rejects(w.call(A, "voice.mute", { conversation: 5, on: true }), code("invalidData"));
@@ -681,6 +681,24 @@ test("forgetting the phone that speaks: it is told so, and the goodbye comes fir
   assert.match(r.note, /goodbye/);
   assert.equal(w.lm.phone.holds(), true);
   await until(() => !w.lm.phone.holds(), "then it is over");
+  await w.done();
+});
+
+test("a locked phone: nothing critical and no typing in a terminal, until it is unlocked", async () => {
+  const w = desk(), forgotten = [];
+  w.links.forgetPhone = async id => { forgotten.push(id); return []; };
+  const conversation = await w.begin(A, { locked: true });
+  const run = async (name, args) => { const id = w.openai.tool(name, args); return until(() => w.openai.result(id), name); };
+  assert.match((await run("forget_phone", { phone: "Phone B" })).error, /locked/);
+  assert.match((await run("type_in_terminal", { terminal: "no-such", text: "ls" })).error, /locked/);
+  assert.ok(!/locked/.test(JSON.stringify(await run("list_sessions", {}))), "the rest goes on");
+  const peer = { conversation, ice: "connected", connection: "connected", muted: false };
+  await w.call(A, "voice.peer", peer);
+  assert.match((await run("forget_phone", { phone: "Phone B" })).error, /locked/, "a report without a word of the lock changes nothing");
+  await w.call(A, "voice.peer", { ...peer, locked: false });
+  assert.ok((await run("forget_phone", { phone: "Phone B" })).needs_confirmation);
+  assert.ok(!/locked/.test(JSON.stringify(await run("type_in_terminal", { terminal: "no-such", text: "ls" }))));
+  assert.deepEqual(forgotten, []);
   await w.done();
 });
 

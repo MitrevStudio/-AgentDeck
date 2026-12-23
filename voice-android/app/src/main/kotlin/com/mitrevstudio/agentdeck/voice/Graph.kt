@@ -80,7 +80,10 @@ class Graph(private val app: Application) {
 
     /** Locked, and the user does not want conversations started then. (Only a lock that asks for something counts.) */
     val lockedOut: Boolean
-        get() = !settings.now.overLockScreen && app.getSystemService(KeyguardManager::class.java).isDeviceLocked
+        get() = !settings.now.overLockScreen && locked
+
+    private val locked: Boolean
+        get() = app.getSystemService(KeyguardManager::class.java).isDeviceLocked
 
     val microphoneAllowed: Boolean
         get() = ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -93,6 +96,7 @@ class Graph(private val app: Application) {
             // No more than that there is one: the system's own probe is blocked on some networks that work.
             override val networkUp get() = connectivity.activeNetwork != null
             override val lockedOut get() = this@Graph.lockedOut
+            override val locked get() = this@Graph.locked
             override val keysUnreadable get() = keys.unreadable
             override val locale get() = Language.spoken(app, settings)
             override val mayListen get() = microphoneService

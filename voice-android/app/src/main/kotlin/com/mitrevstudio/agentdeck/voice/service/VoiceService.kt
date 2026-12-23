@@ -16,6 +16,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
@@ -86,6 +87,7 @@ class VoiceService : Service() {
             isActive = true
         }
         ContextCompat.registerReceiver(this, guard, IntentFilter(ACTION_GUARD), ContextCompat.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(this, unlocked, IntentFilter(Intent.ACTION_USER_PRESENT), ContextCompat.RECEIVER_NOT_EXPORTED)
         scope.launch { graph.controller.state.collect(::onState) }
         scope.launch {
             graph.settings.options.collect {
@@ -119,6 +121,10 @@ class VoiceService : Service() {
             graph.controller.check()
             onState(graph.controller.state.value)
         }
+    }
+
+    private val unlocked = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) { graph.controller.unlocked() }
     }
 
     private fun guard(on: Boolean) {
@@ -245,7 +251,12 @@ class VoiceService : Service() {
             press()
             return true
         }
-        private fun begins(how: () -> Unit) = if (graph.controller.state.value.active || hasMicrophone) how() else graph.controller.refused(Problem.OPEN_THE_APP)
+        /**
+         * Any app may send these keys. A headset's come through the system; from an app they may only silence and end,
+         * never open the microphone.
+         */
+        private val bySystem get() = runCatching { session.currentControllerInfo.uid % UIDS_PER_USER < Process.FIRST_APPLICATION_UID }.getOrDefault(true)
+        private fun begins(how: () -> Unit) = if (!bySystem) Log.i(TAG, "a key from an app, passed over").let {} else if (graph.controller.state.value.active || hasMicrophone) how() else graph.controller.refused(Problem.OPEN_THE_APP)
         override fun onPlay() = begins(graph.controller::play)
         override fun onPause() = graph.controller.pause()
         override fun onStop() = graph.controller.end()
@@ -263,6 +274,7 @@ class VoiceService : Service() {
         scope.cancel()
         guard(false)
         unregisterReceiver(guard)
+        unregisterReceiver(unlocked)
         session.isActive = false
         session.release()
         if (cpu.isHeld) cpu.release()
@@ -273,6 +285,7 @@ class VoiceService : Service() {
 
     companion object {
         private const val TAG = "VoiceService"
+        private const val UIDS_PER_USER = 100_000
         private const val CHANNEL = "conversation"
         private const val NOTIFICATION = 1
         private const val LINK_USER = "service"

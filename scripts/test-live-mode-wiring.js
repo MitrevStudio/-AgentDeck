@@ -301,6 +301,11 @@ test("one conversation: start, a session started and announced, its answer shown
     assert.deepEqual(w.calls.at(-1), ["openTerm", w.TERM, "tab", ""]);
 
     // ---------- stopping it runs at once; deleting it needs the user's answer ----------
+    // (Nobody asked since the answer was announced: then nothing runs. The user's words let it through.)
+    assert.match((await w.tool(ws, "call_4x", "stop_session", { session: "Count the tickets" })).error, /not their request/);
+    assert.equal(w.calls.filter(c => c[0] === "stopTerm").length, 0);
+    ws.push(userSaid("Stop that session."));
+    await w.clock.advance(1300);
     assert.deepEqual(await w.tool(ws, "call_4", "stop_session", { session: "Count the tickets" }), { stopped: true, sessionId: w.SESSION });
     assert.deepEqual(w.calls.filter(c => c[0] === "stopTerm"), [["stopTerm", w.TERM]]);
     const asked = await w.tool(ws, "call_4a", "delete_session", { session: "Count the tickets" });
@@ -327,7 +332,7 @@ test("one conversation: start, a session started and announced, its answer shown
     await w.clock.advance(2000);
     ws.push(userSaid(SAID));
     await w.clock.advance(1300); // the turn ends when its speaker goes quiet
-    assert.deepEqual(w.of("transcript").map(e => [e.who, e.delta, e.final]), [["assistant", ASKED, false], ["assistant", "", true], ["user", SAID, false], ["user", "", true]]);
+    assert.deepEqual(w.of("transcript").slice(2).map(e => [e.who, e.delta, e.final]), [["assistant", ASKED, false], ["assistant", "", true], ["user", SAID, false], ["user", "", true]]);
     const done = await w.tool(ws, "call_6", "confirm_action", { id });
     assert.deepEqual(done, { deleted: true, sessionId: w.SESSION });
     assert.deepEqual(w.calls.filter(c => c[0] === "deleteSession"), [["deleteSession", "Claude", w.SESSION]]);
@@ -338,7 +343,7 @@ test("one conversation: start, a session started and announced, its answer shown
     const snap = w.call("state");
     assert.equal(snap.state, "live");
     assert.equal(typeof snap.startedAt, "number");
-    assert.deepEqual(snap.transcript.map(x => [x.who, x.text, x.final]), [["assistant", ASKED, true], ["user", SAID, true]]);
+    assert.deepEqual(snap.transcript.slice(1).map(x => [x.who, x.text, x.final]), [["assistant", ASKED, true], ["user", SAID, true]]);
     assert.ok(snap.activity.length >= 6);
     assert.equal(snap.views.length, 2);
     for (const v of snap.views) drawable(v);

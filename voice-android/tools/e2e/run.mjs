@@ -182,6 +182,13 @@ async function main() {
         await reaches();
         return { rmsBefore: Number(beforeRms), rmsMuted: Number(q.heard.rms.toFixed(6)), packetsWhileMuted: q.during };
       }],
+      ["strangers", async () => { // only a phone
+        if (!phone.strangers) return { skipped: true };
+        await inConversation();
+        const r = await phone.strangers();
+        if (!r.headsetMutes || r.appKeyUnmutes || r.appIntentUnmutes || !r.headsetUnmutes) throw new Error(JSON.stringify(r));
+        return r;
+      }],
       ["standby", async () => {
         await inConversation();
         const { call } = await peer.stats();

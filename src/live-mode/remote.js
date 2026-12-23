@@ -278,7 +278,7 @@ function createRemote(deps) {
 
   async function start(params, peer) {
     if (params.v !== VERSION) throw bad("v");
-    const sdp = offerOf(params.sdp), muted = bool(params.muted, "muted"), takeover = bool(params.takeover, "takeover");
+    const sdp = offerOf(params.sdp), muted = bool(params.muted, "muted"), takeover = bool(params.takeover, "takeover"), locked = bool(params.locked, "locked");
     const language = LANGUAGES[oneOf(params.locale, Object.keys(LANGUAGES), "locale")] || "";
     const output = oneOf(params.output, OUTPUTS, "output") || "";
     const afterMs = afterOf(params.watch), wantsBrief = bool(params.brief, "brief");
@@ -304,7 +304,7 @@ function createRemote(deps) {
     const c = {
       id: crypto.randomUUID(), peer: peer.id, name, from, seq: 0, kept: [], bytes: 0, held: true, away: false, over: false, started: false, spoken: false,
       fresh: false, gen: 0, grace: null, word: null, stateSig: "", state: { state: "connecting", muted }, confirm: null, failure: null, engine: null, page: null,
-      chain, parked: from_, lived: false, sounds: false, answered: false,
+      chain, parked: from_, lived: false, sounds: false, answered: false, locked,
       lap(what) { if (laps[what] === undefined) { laps[what] = now() - from; log(`${what} after ${laps[what]} ms`); } }
     };
     c.page = createRemotePage({
@@ -325,7 +325,7 @@ function createRemote(deps) {
     try {
       looking();
       c.engine = deps.makeEngine(ready, {
-        page: c.page, emit: ev => onEngine(c, ev), language, log, caller: c.peer, chain, rest,
+        page: c.page, emit: ev => onEngine(c, ev), language, log, caller: c.peer, locked: () => c.locked, chain, rest,
         // Read ahead for the first session; one made later reads it anew (it may have been changed).
         getApiKey: () => { if (once) { once = false; return key; } return deps.getApiKey(); },
         proxied: () => proxied
@@ -368,7 +368,10 @@ function createRemote(deps) {
     if (params.muted !== undefined && typeof params.muted !== "boolean") throw bad("muted");
     if (params.error !== undefined && params.error !== null && (typeof params.error !== "string" || params.error.length > 1000)) throw bad("error");
     if (params.request !== undefined) whole(params.request, "request");
+    bool(params.locked, "locked");
     const c = mine(params, peer);
+    // Unlocked on the way, it stays so; a lock that comes in the middle of a talk (the screen went off) takes nothing.
+    if (params.locked === false) c.locked = false;
     clearTimer(c.word); c.word = null;
     if (connection === "connected" || (!connection && ["connected", "completed"].includes(ice))) { c.lap("audio"); c.sounds = true; settle(c); }
     c.page.said({ request: params.request, ice, connection, muted: params.muted, error: params.error || "" });

@@ -60,6 +60,12 @@
             </intent-filter>
         </activity>
 
+        <!-- The same screen for the tile and the notification: not exported, so an intent that came by it is this app's. -->
+        <activity-alias
+            android:name=".ui.OwnActivity"
+            android:exported="false"
+            android:targetActivity=".ui.MainActivity" />
+
         <service
             android:name=".service.VoiceService"
             android:exported="false"

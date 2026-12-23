@@ -211,6 +211,19 @@ export async function androidPhone({ serial, avd, apk, grpc, log }) {
         const end = Date.now() + 8000;
         while (((await face()) === "Muted") !== on) if (Date.now() > end) throw new Error(`the app did not ${on ? "mute" : "unmute"}`);
       },
+      // A headset's button comes through the system; another app can send the same key, or open the screen. The app's own
+      // uid stands for such an app: it is an app's, not the system's. What each did to the microphone.
+      async strangers() {
+        const muted = async () => { await wait(1500); return (await face()) === "Muted"; };
+        const out = {};
+        await sh("input", "keyevent", "85"); out.headsetMutes = await muted();
+        out.sent = (await sh(`run-as ${APP} cmd media_session dispatch play-pause 2>&1; echo "exit $?"`)).trim().slice(0, 200);
+        out.appKeyUnmutes = !(await muted());
+        for (const action of [`${APP}.OPEN_AND_TALK`, "android.intent.action.VOICE_COMMAND"]) await sh("am", "start", "-n", `${APP}/.ui.MainActivity`, "-a", action);
+        out.appIntentUnmutes = !(await muted());
+        await sh("input", "keyevent", "85"); out.headsetUnmutes = !(await muted());
+        return out;
+      },
       async stop() {
         const f = await face();
         if (f && FACES[f] !== "idle" && FACES[f]) await sh("input", "swipe", String(w >> 1), String(h >> 1), String(w >> 1), String(h >> 1), "1300");

@@ -196,6 +196,11 @@ only the link to the desktop). There is no billed standby on a phone any more.
 A watch survives the loss of the link (to its 8 h end), belongs to the peer that opened it, lives in memory only. One per
 phone; a plain `voice.start` of that phone ends it. News that comes while the start is under way is told in it.
 
+### A locked phone
+* `voice.start` has `locked: true` when the phone is locked: nothing critical is done and nothing is typed in a terminal,
+  the assistant says to unlock. `voice.peer` with `locked: false` lifts it, once the phone is unlocked. A lock that comes
+  in the middle of a conversation changes nothing. An older desktop ignores both.
+
 ### A woken conversation
 The assistant speaks first, without being spoken to: which session, and the answer itself in one to three sentences
 (or the question it waits with), then listens. In a live conversation an awaited session's answer is told the same way,

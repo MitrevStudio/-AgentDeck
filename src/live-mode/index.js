@@ -275,9 +275,9 @@ function initLiveMode(m = {}) {
         if (scope) door.chain.scope = scope;
         return door.chain.awaited();
       };
-      return { door, toolbox: createToolbox({ stage: door.stage, ...shared.toolDeps, audioOnly: true, caller: () => door.caller || "", awaiting, standBy, canRest: () => Boolean(door.rest) }) };
+      return { door, toolbox: createToolbox({ stage: door.stage, ...shared.toolDeps, audioOnly: true, caller: () => door.caller || "", locked: () => door.locked?.() === true, awaiting, standBy, canRest: () => Boolean(door.rest) }) };
     },
-    makeEngine: ({ door, toolbox }, { page, emit, getApiKey: key, proxied, language, log: say, caller, chain, rest }) => (Object.assign(door, { caller, chain, rest }), door.engine = createEngine({
+    makeEngine: ({ door, toolbox }, { page, emit, getApiKey: key, proxied, language, log: say, caller, locked, chain, rest }) => (Object.assign(door, { caller, locked, chain, rest }), door.engine = createEngine({
       fetch: m.fetch, WebSocket: m.WebSocket, getApiKey: key, toolbox, watcher: shared.watcher, answers: shared.answers, page, emit, proxied, audioOnly: true, mine: chain, rest,
       settings: () => {
         const s = readSettings();

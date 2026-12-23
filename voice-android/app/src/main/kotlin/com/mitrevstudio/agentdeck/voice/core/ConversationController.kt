@@ -67,6 +67,9 @@ class ConversationController(
         val scope = CoroutineScope(this@ConversationController.scope.coroutineContext + SupervisorJob(this@ConversationController.scope.coroutineContext.job))
         val tappedAt = clock()
         var conversation: String? = null
+        /** The phone was locked when this was asked for; and was unlocked since. */
+        var locked = false
+        var unlocked = false
 
         @Volatile var audio: AudioCall? = null
         /** The end of the connections before it: the microphone is free after this. */
@@ -216,6 +219,14 @@ class ConversationController(
         }
     }
 
+    /** The phone was unlocked: a conversation that began on a locked one may now do everything. */
+    fun unlocked() = post {
+        val c = call
+        if (c == null || !c.locked || c.unlocked || conditions.locked) return@post
+        c.unlocked = true
+        sync(c)
+    }
+
     private fun regain() { if (audio.regain()) hold(false) else feedback.cue(Cue.FAILED) }
 
     fun end() = post {
@@ -343,8 +354,9 @@ class ConversationController(
             val sdp = offer.await().getOrThrow()
             val epoch = c.epoch
             val muted = silent
+            c.locked = conditions.locked
             log("offer after ${clock() - c.tappedAt} ms")
-            val answer = requestStart(c, Wire.start(sdp, muted, conditions.locale, audio.output, takeover, conditions.watchAfterS, conditions.brief, c.from?.id))
+            val answer = requestStart(c, Wire.start(sdp, muted, conditions.locale, audio.output, takeover, conditions.watchAfterS, conditions.brief, c.from?.id, c.locked))
             c.mutedThere = muted
             adopt(c, answer.text("conversation"))
             log("answer after ${clock() - c.tappedAt} ms")
@@ -674,7 +686,7 @@ class ConversationController(
             var failures = 0
             while (isActive && !c.linkDown) {
                 val muted = silent
-                val peer = "${c.request}|${c.ice}|${c.connection}|$muted"
+                val peer = "${c.request}|${c.ice}|${c.connection}|$muted|${c.unlocked}"
                 try {
                     when {
                         c.mutedThere != muted -> {
@@ -682,7 +694,7 @@ class ConversationController(
                             c.mutedThere = muted
                         }
                         c.reportable && c.peerThere != peer -> {
-                            mesh.call(c.node, "voice.peer", Wire.peer(conversation, c.request, c.ice, c.connection, muted))
+                            mesh.call(c.node, "voice.peer", Wire.peer(conversation, c.request, c.ice, c.connection, muted, c.unlocked))
                             c.peerThere = peer
                         }
                         else -> return@launch

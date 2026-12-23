@@ -62,6 +62,25 @@ class ConversationControllerTest {
         assertTrue(phone.last.micOn)
     }
 
+    @Test fun `a locked phone says so, and says when it is unlocked`() = world {
+        phone.locked = true
+        connect()
+        assertEquals(true, mesh.last("voice.start").flag("locked"))
+        assertFalse("locked" in mesh.last("voice.peer"))
+        controller.unlocked(); run(10)
+        assertFalse("still locked", "locked" in mesh.last("voice.peer"))
+        phone.locked = false
+        controller.unlocked(); run(10)
+        assertEquals(false, mesh.last("voice.peer").flag("locked"))
+    }
+
+    @Test fun `an unlocked phone says nothing of a lock`() = world {
+        connect()
+        phone.locked = true
+        controller.unlocked(); run(10)
+        assertFalse("locked" in mesh.last("voice.start")); assertFalse("locked" in mesh.last("voice.peer"))
+    }
+
     @Test fun `the first standby is readiness and a later one is a sound`() = world {
         connect()
         event(""""type":"state","state":"live","muted":false"""); run(10)

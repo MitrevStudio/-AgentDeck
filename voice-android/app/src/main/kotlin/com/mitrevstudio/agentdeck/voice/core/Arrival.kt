@@ -8,7 +8,7 @@ enum class Arrival {
     OPENED,
     /** A press on "tap to talk" while nothing was on: as [OPENED], whatever the setting. */
     START,
-    /** The user asked to talk. */
+    /** The user asked to talk, by a button of this app: also opens a microphone that is off. */
     TALK;
 
     companion object {
@@ -18,9 +18,10 @@ enum class Arrival {
             TALK_ACTION, "android.intent.action.ASSIST", "android.intent.action.VOICE_COMMAND", "android.speech.action.VOICE_SEARCH_HANDS_FREE",
         )
 
-        fun of(action: String?, launcher: Boolean, fromHistory: Boolean): Arrival = when {
+        fun of(action: String?, launcher: Boolean, fromHistory: Boolean, own: Boolean): Arrival = when {
             fromHistory -> LOOK
-            action in TALKS -> TALK
+            // Any app can send these: what is not certainly our own may start, and never opens a microphone that is off.
+            action in TALKS -> if (own) TALK else START
             action == START_ACTION -> START
             action == "android.intent.action.MAIN" && launcher -> OPENED
             else -> LOOK // the notification's body, and whatever another app may send

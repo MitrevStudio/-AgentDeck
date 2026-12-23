@@ -122,7 +122,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun arrived(intent: Intent) {
-        val why = Arrival.of(intent.action, intent.hasCategory(Intent.CATEGORY_LAUNCHER), intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0)
+        val why = Arrival.of(intent.action, intent.hasCategory(Intent.CATEGORY_LAUNCHER), intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0,
+            own = intent.component?.className == OWN)
         if (graph.home == null || why == Arrival.LOOK) return
         val active = graph.controller.state.value.active
         when (why) {
@@ -178,10 +179,12 @@ class MainActivity : ComponentActivity() {
         private const val LINK_USER = "screen"
         private const val SCREEN = "screen"
         private const val START = "start"
+        /** This screen under a name that no other app can open (the manifest's alias): what comes by it is our own. */
+        private const val OWN = "com.mitrevstudio.agentdeck.voice.ui.OwnActivity"
 
         /** Opens the screen and starts talking. */
         fun talk(context: Context): Intent =
-            Intent(context, MainActivity::class.java).setAction(Arrival.TALK_ACTION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            Intent().setClassName(context, OWN).setAction(Arrival.TALK_ACTION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
         /** Opens the screen; starts talking if nothing is on, and changes nothing if something is. */
         fun start(context: Context): Intent = talk(context).setAction(Arrival.START_ACTION)
