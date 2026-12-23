@@ -10,6 +10,7 @@
 //   confirmQuit() -> Promise<boolean>, holdsQuit(): asked before quitting while a meeting is recorded, once a recording
 //   watchSessionEnd(win)     the manager window: Windows logging off, shutting down or restarting saves the recording
 //   shutdown()
+//   api                      every operation of the window's IPC (ipc.js) for a caller in this process
 const fs = require("node:fs");
 const path = require("node:path");
 const { app, dialog, shell } = require("electron");
@@ -18,7 +19,8 @@ const { norm, getProject } = require("../host/registry");
 const { t } = require("../i18n");
 const { fail } = require("./errors");
 const { registerScheme, createMedia } = require("./media");
-const { registerIpc } = require("./ipc");
+const { createCalls, registerIpc } = require("./ipc");
+const { problem } = require("./problems");
 const { recordingStatus, jobEvent } = require("./shown");
 
 const RECOVER_DELAY_MS = 5000;
@@ -182,10 +184,24 @@ function createMeetingsApp({ getWindow, getProjects, openSettings }) {
   }
 
   const media = createMedia({ file: (dir, id, name) => use().store.filePath(project(dir), id, name) });
+  const calls = createCalls({ use, project, placeOf, firstLook, prepareOnce, state, media, openSettings, send });
   function register() {
     media.serve();
-    registerIpc({ getWindow, use, project, placeOf, firstLook, prepareOnce, state, media, openSettings, send });
+    registerIpc({ getWindow, calls });
   }
+  // The same operations for a caller in this process (Live Mode's tools), under the channels' names in camelCase:
+  // api.list(project), api.start(project, options), api.removeAudio(project, id)... Each rejects with one of the
+  // meetings' errors (a HostError with a code), as the window is answered.
+  const api = Object.fromEntries(Object.entries(calls).map(([channel, fn]) => [
+    channel.replace(/-(.)/g, (_, c) => c.toUpperCase()),
+    async (...args) => {
+      try {
+        return await fn(...args);
+      } catch (error) {
+        throw problem(error);
+      }
+    }
+  ]));
   function start() {
     recoverTimer = setTimeout(recoverAll, RECOVER_DELAY_MS);
   }
@@ -231,7 +247,7 @@ function createMeetingsApp({ getWindow, getProjects, openSettings }) {
     await Promise.race([done, sleep(SHUTDOWN_MS)]).catch(error => console.error("The meetings could not shut down:", error));
   }
 
-  return { register, start, sessionLaunched, holdsQuit, confirmQuit, watchSessionEnd, shutdown };
+  return { register, start, sessionLaunched, holdsQuit, confirmQuit, watchSessionEnd, shutdown, api };
 }
 
 module.exports = { createMeetingsApp };

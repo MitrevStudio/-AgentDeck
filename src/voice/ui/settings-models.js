@@ -28,7 +28,8 @@ const modelsUi = (() => {
           <input id="apiKey.${esc(p)}" class="input" type="password" spellcheck="false" autocomplete="new-password" aria-describedby="keyState.${esc(p)}">
           <span class="tag" data-part="tag"></span>
         </div>
-        <div class="vs-keystate" id="keyState.${esc(p)}"></div>
+        <div class="vs-keystate" id="keyState.${esc(p)}"></div>${p === "OpenAI" ? `
+        <div class="vs-hint">${esc(t("voice.settings.key.liveMode"))}</div>` : ""}
         <div class="vs-err" data-err="apiKey.${esc(p)}"></div>
       </div>`).join("");
   }

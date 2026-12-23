@@ -97,6 +97,21 @@ jobs:
       - run: npm run test:noise
       - run: npm run test:terminal-viewers
       - run: npm run test:desktop-terminals
+      - run: npm run test:live-mode
+      - run: npm run test:live-mode-sessions
+      - run: npm run test:live-mode-tools
+      - run: npm run test:move-session
+      - run: npm run test:live-mode-settings
+      - run: npm run test:live-mode-stage
+      - run: npm run test:live-mode-wiring
+      - run: npm run test:live-mode-app-actions
+      - run: npm run test:live-mode-layout
+      - run: npm run test:live-mode-exposure
+      - run: npm run test:live-mode-security
+      - run: npm run test:live-mode-lifecycle
+      - run: npm run test:live-mode-resilience
+      - run: npm run test:live-mode-fixes
+      - run: npm run test:live-mode-remote
       - run: npm run test:release
 
   # Which parts changed since each of them was last released (or were asked for by hand).

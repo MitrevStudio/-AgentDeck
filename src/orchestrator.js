@@ -13,7 +13,7 @@ const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { isObj } = require("./shared/util");
+const { isObj, normPath } = require("./shared/util");
 const { liveStatus } = require("./shared/live-status");
 const { createSendText, TEXT_MAX } = require("./host/send-text");
 
@@ -76,122 +76,44 @@ running sessions, wait for their answers and report back - all through the \`age
 `;
 }
 
-// deps: userData, version; terminals (terminals.js); workspace (workspace.js); liveSessions(); findTranscript(id);
-// data() -> the scan ({registry, sessions}); preview(session, opts) (session-preview.js); norm(path);
-// openTerminal(cwd, command, meta) -> terminal id (the terminal only; the orchestrator places it);
-// launchNew(agent, cwd, prompt); focusSession({agent, id}); showSpace(key); showTab(id);
-// balloon(text, {onClick}); managerInFront(); t.
-function createOrchestrator(deps) {
-  const dir = path.join(deps.userData, "orchestrator");
-  const mcpFile = path.join(dir, "mcp.json"), stateFile = path.join(dir, "state.json"), claudeMd = path.join(dir, "CLAUDE.md");
-  let server = null, port = 0, token = "";
-  let state = { sessionId: "" };
-  let answerWatch = null; // the tab id whose next answer is announced
+// The project named or pointed at; the names may come misspelled from speech recognition, so a part of one counts.
+// opts: norm(path); isOwn(cwd) - a folder left out; node - "" (the default) for this computer's projects, a node id for
+// the projects of that computer as the registry lists them (their paths are compared as written there).
+function resolveProjectIn(data, text, { norm, isOwn = () => false, node = "" } = {}) {
+  const q = str(text, 1000);
+  if (!q) throw new Error("project is required: a name or a path from list_projects");
+  const projects = (data.registry?.projects || []).filter(p => (node ? p.node === node : !p.node && !isOwn(p.path)));
+  const low = q.toLowerCase();
+  const same = node ? (x, y) => normPath(x) === normPath(y) : (x, y) => norm(x) === norm(y);
+  // Another computer's path is in its own syntax (C:\work\app or /home/x/app): its last folder by either separator.
+  const base = p => (node ? String(p.path).split(/[\\/]/).filter(Boolean).at(-1) || "" : path.basename(p.path)).toLowerCase();
+  const tries = [
+    p => same(p.path, q),
+    p => p.name.toLowerCase() === low,
+    p => base(p) === low,
+    p => p.name.toLowerCase().includes(low) || base(p).includes(low)
+  ];
+  for (const fits of tries) {
+    const hits = projects.filter(fits);
+    if (hits.length === 1) return hits[0];
+    if (hits.length > 1) throw new Error(`Several projects match "${q}": ${hits.map(p => `${p.name} (${p.path})`).join(", ")}. Pass the path.`);
+  }
+  throw new Error(`No project matches "${q}". Use list_projects and pass a name or a path from it.`);
+}
 
-  const isOwn = cwd => typeof cwd === "string" && deps.norm(cwd) === deps.norm(dir);
-  const getTab = () => deps.terminals.getTabs().find(x => isOwn(x.cwd) && !x.exited) || null;
-  // Typing into a session's tab (host/send-text.js), shared with a peer's terminals.send.
-  const { tabOfSession: tabOf, isReady, typeLine } = createSendText({ terminals: deps.terminals, liveSessions: (...a) => deps.liveSessions(...a) });
-  const saveState = () => fs.writeFileSync(stateFile, JSON.stringify(state));
-
-  // ---------- the server ----------
-  function listen(p) {
-    return new Promise((resolve, reject) => {
-      const s = http.createServer(handleRequest);
-      s.once("error", e => { s.close(); reject(e); });
-      s.listen(p, "127.0.0.1", () => { server = s; resolve(s.address().port); });
-    });
-  }
-  async function start() {
-    fs.mkdirSync(dir, { recursive: true });
-    const saved = readJson(stateFile);
-    state = { sessionId: typeof saved?.sessionId === "string" ? saved.sessionId : "" };
-    const mcp = readJson(mcpFile)?.mcpServers?.agentdeck;
-    const auth = String(mcp?.headers?.Authorization || "");
-    let savedPort = 0;
-    try { savedPort = Number(new URL(mcp.url).port) || 0; } catch {}
-    token = /^Bearer [0-9a-f]{48}$/.test(auth) ? auth.slice(7) : crypto.randomBytes(24).toString("hex");
-    port = await listen(savedPort).catch(() => listen(0));
-    fs.writeFileSync(mcpFile, JSON.stringify({ mcpServers: { agentdeck: { type: "http", url: `http://127.0.0.1:${port}/mcp`, headers: { Authorization: `Bearer ${token}` } } } }, null, 2));
-    fs.writeFileSync(claudeMd, instructions());
-  }
-  function stop() {
-    answerWatch = null;
-    server?.close();
-    server = null;
-  }
-  function answer(res, code, body) {
-    const text = JSON.stringify(body);
-    res.writeHead(code, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(text) });
-    res.end(text);
-  }
-  const rpcError = (id, code, message) => ({ jsonrpc: "2.0", id, error: { code, message } });
-  function handleRequest(req, res) {
-    if (req.headers.authorization !== `Bearer ${token}`) return answer(res, 401, { error: "unauthorized" });
-    if (req.method !== "POST") { res.writeHead(405, { Allow: "POST" }); return res.end(); }
-    const chunks = [];
-    let size = 0;
-    req.on("data", c => {
-      size += c.length;
-      if (size > MAX_BODY) req.destroy(); else chunks.push(c);
-    });
-    req.on("end", async () => {
-      let msg;
-      try { msg = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { return answer(res, 400, rpcError(null, -32700, "parse error")); }
-      const replies = (await Promise.all((Array.isArray(msg) ? msg : [msg]).map(handleMessage))).filter(Boolean);
-      if (!replies.length) { res.writeHead(202); return res.end(); }
-      answer(res, 200, Array.isArray(msg) ? replies : replies[0]);
-    });
-  }
-  async function handleMessage(m) {
-    if (!isObj(m) || m.jsonrpc !== "2.0") return rpcError(null, -32600, "invalid request");
-    if (m.id === undefined) return null; // a notification
-    const reply = result => ({ jsonrpc: "2.0", id: m.id, result });
-    switch (m.method) {
-      case "initialize": {
-        const v = m.params?.protocolVersion;
-        return reply({ protocolVersion: PROTOCOLS.includes(v) ? v : PROTOCOLS[0], capabilities: { tools: {} }, serverInfo: { name: "agentdeck", version: deps.version } });
-      }
-      case "ping": return reply({});
-      case "tools/list": return reply({ tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
-      case "tools/call": {
-        const tool = TOOLS.find(x => x.name === m.params?.name);
-        if (!tool) return rpcError(m.id, -32602, `unknown tool ${m.params?.name}`);
-        try {
-          const out = await tool.run(isObj(m.params.arguments) ? m.params.arguments : {});
-          return reply({ content: [{ type: "text", text: JSON.stringify(out, null, 1) }] });
-        } catch (e) {
-          return reply({ content: [{ type: "text", text: e?.message || String(e) }], isError: true });
-        }
-      }
-      default: return rpcError(m.id, -32601, `unknown method ${m.method}`);
-    }
-  }
-
-  // ---------- the tools ----------
+// The command centre's tools, for whoever serves them: the MCP server below, and Live Mode (live-mode/tools), which
+// calls them in-process. deps: liveSessions(); findTranscript(id); data(); preview(session, opts); norm(path);
+// launchNew(agent, cwd, prompt); focusSession({agent, id}); showSpace(key); isOwn(cwd) - the command centre's own
+// folder, left out of everything; sendText: { tabOfSession, typeLine } (host/send-text.js).
+// -> { tools: [{ name, description, inputSchema, run }], and the parts by name }.
+function createCentreTools(deps) {
+  const isOwn = cwd => Boolean(deps.isOwn?.(cwd));
+  const tabOf = id => deps.sendText.tabOfSession(id), typeLine = (id, line) => deps.sendText.typeLine(id, line);
   const inFolder = (cwd, n) => typeof cwd === "string" && (deps.norm(cwd) === n || deps.norm(cwd).startsWith(n + "/"));
   // A session whose subagent still works is working, though its own turn is over (shared/live-status.js).
   const statusOf = l => { const s = liveStatus(l); return !l ? "stopped" : s === "busy" ? "working" : s === "idle" ? "idle" : s === "waiting" ? "waiting" : "starting"; };
   const projectOf = (data, cwd) => (data.registry?.projects || []).filter(p => inFolder(cwd, deps.norm(p.path))).sort((a, b) => b.path.length - a.path.length)[0] || null;
-  // The project named or pointed at; the names may come misspelled from speech recognition, so a part of one counts.
-  function resolveProject(data, text) {
-    const q = str(text, 1000);
-    if (!q) throw new Error("project is required: a name or a path from list_projects");
-    const projects = (data.registry?.projects || []).filter(p => !p.node && !isOwn(p.path));
-    const low = q.toLowerCase();
-    const tries = [
-      p => deps.norm(p.path) === deps.norm(q),
-      p => p.name.toLowerCase() === low,
-      p => path.basename(p.path).toLowerCase() === low,
-      p => p.name.toLowerCase().includes(low) || path.basename(p.path).toLowerCase().includes(low)
-    ];
-    for (const fits of tries) {
-      const hits = projects.filter(fits);
-      if (hits.length === 1) return hits[0];
-      if (hits.length > 1) throw new Error(`Several projects match "${q}": ${hits.map(p => `${p.name} (${p.path})`).join(", ")}. Pass the path.`);
-    }
-    throw new Error(`No project matches "${q}". Use list_projects and pass a name or a path from it.`);
-  }
+  const resolveProject = (data, text) => resolveProjectIn(data, text, { norm: deps.norm, isOwn });
   async function findSession(id) {
     if (!id) throw new Error("session is required: a sessionId from list_sessions or start_session");
     const data = await deps.data();
@@ -317,6 +239,103 @@ function createOrchestrator(deps) {
     { name: "show_session", description: "Brings a running session's terminal in front of the user.",
       inputSchema: obj({ session: { type: "string", description: "Its sessionId" } }, ["session"]), run: showSession }
   ];
+  return { tools: TOOLS, resolveProject, findSession, statusOf, projectOf, inFolder, listProjects, listSessions, startSession, sendToSession, readSession, waitForSession, showProject, showSession };
+}
+
+// deps: userData, version; terminals (terminals.js); workspace (workspace.js); liveSessions(); findTranscript(id);
+// data() -> the scan ({registry, sessions}); preview(session, opts) (session-preview.js); norm(path);
+// openTerminal(cwd, command, meta) -> terminal id (the terminal only; the orchestrator places it);
+// launchNew(agent, cwd, prompt); focusSession({agent, id}); showSpace(key); showTab(id);
+// balloon(text, {onClick}); managerInFront(); t.
+function createOrchestrator(deps) {
+  const dir = path.join(deps.userData, "orchestrator");
+  const mcpFile = path.join(dir, "mcp.json"), stateFile = path.join(dir, "state.json"), claudeMd = path.join(dir, "CLAUDE.md");
+  let server = null, port = 0, token = "";
+  let state = { sessionId: "" };
+  let answerWatch = null; // the tab id whose next answer is announced
+
+  const isOwn = cwd => typeof cwd === "string" && deps.norm(cwd) === deps.norm(dir);
+  const getTab = () => deps.terminals.getTabs().find(x => isOwn(x.cwd) && !x.exited) || null;
+  // Typing into a session's tab (host/send-text.js), shared with a peer's terminals.send.
+  const { tabOfSession: tabOf, isReady, typeLine } = createSendText({ terminals: deps.terminals, liveSessions: (...a) => deps.liveSessions(...a) });
+  const saveState = () => fs.writeFileSync(stateFile, JSON.stringify(state));
+
+  // ---------- the server ----------
+  function listen(p) {
+    return new Promise((resolve, reject) => {
+      const s = http.createServer(handleRequest);
+      s.once("error", e => { s.close(); reject(e); });
+      s.listen(p, "127.0.0.1", () => { server = s; resolve(s.address().port); });
+    });
+  }
+  async function start() {
+    fs.mkdirSync(dir, { recursive: true });
+    const saved = readJson(stateFile);
+    state = { sessionId: typeof saved?.sessionId === "string" ? saved.sessionId : "" };
+    const mcp = readJson(mcpFile)?.mcpServers?.agentdeck;
+    const auth = String(mcp?.headers?.Authorization || "");
+    let savedPort = 0;
+    try { savedPort = Number(new URL(mcp.url).port) || 0; } catch {}
+    token = /^Bearer [0-9a-f]{48}$/.test(auth) ? auth.slice(7) : crypto.randomBytes(24).toString("hex");
+    port = await listen(savedPort).catch(() => listen(0));
+    fs.writeFileSync(mcpFile, JSON.stringify({ mcpServers: { agentdeck: { type: "http", url: `http://127.0.0.1:${port}/mcp`, headers: { Authorization: `Bearer ${token}` } } } }, null, 2));
+    fs.writeFileSync(claudeMd, instructions());
+  }
+  function stop() {
+    answerWatch = null;
+    server?.close();
+    server = null;
+  }
+  function answer(res, code, body) {
+    const text = JSON.stringify(body);
+    res.writeHead(code, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(text) });
+    res.end(text);
+  }
+  const rpcError = (id, code, message) => ({ jsonrpc: "2.0", id, error: { code, message } });
+  function handleRequest(req, res) {
+    if (req.headers.authorization !== `Bearer ${token}`) return answer(res, 401, { error: "unauthorized" });
+    if (req.method !== "POST") { res.writeHead(405, { Allow: "POST" }); return res.end(); }
+    const chunks = [];
+    let size = 0;
+    req.on("data", c => {
+      size += c.length;
+      if (size > MAX_BODY) req.destroy(); else chunks.push(c);
+    });
+    req.on("end", async () => {
+      let msg;
+      try { msg = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { return answer(res, 400, rpcError(null, -32700, "parse error")); }
+      const replies = (await Promise.all((Array.isArray(msg) ? msg : [msg]).map(handleMessage))).filter(Boolean);
+      if (!replies.length) { res.writeHead(202); return res.end(); }
+      answer(res, 200, Array.isArray(msg) ? replies : replies[0]);
+    });
+  }
+  async function handleMessage(m) {
+    if (!isObj(m) || m.jsonrpc !== "2.0") return rpcError(null, -32600, "invalid request");
+    if (m.id === undefined) return null; // a notification
+    const reply = result => ({ jsonrpc: "2.0", id: m.id, result });
+    switch (m.method) {
+      case "initialize": {
+        const v = m.params?.protocolVersion;
+        return reply({ protocolVersion: PROTOCOLS.includes(v) ? v : PROTOCOLS[0], capabilities: { tools: {} }, serverInfo: { name: "agentdeck", version: deps.version } });
+      }
+      case "ping": return reply({});
+      case "tools/list": return reply({ tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
+      case "tools/call": {
+        const tool = TOOLS.find(x => x.name === m.params?.name);
+        if (!tool) return rpcError(m.id, -32602, `unknown tool ${m.params?.name}`);
+        try {
+          const out = await tool.run(isObj(m.params.arguments) ? m.params.arguments : {});
+          return reply({ content: [{ type: "text", text: JSON.stringify(out, null, 1) }] });
+        } catch (e) {
+          return reply({ content: [{ type: "text", text: e?.message || String(e) }], isError: true });
+        }
+      }
+      default: return rpcError(m.id, -32601, `unknown method ${m.method}`);
+    }
+  }
+
+  // ---------- the tools (createCentreTools above) ----------
+  const TOOLS = createCentreTools({ ...deps, isOwn, sendText: { tabOfSession: tabOf, typeLine } }).tools;
 
   // ---------- the orchestrator's own terminal ----------
   function command() {
@@ -379,4 +398,4 @@ function createOrchestrator(deps) {
   return { SPACE, dir, start, stop, isOwn, getTab, open, send, terminalsChanged, instructions };
 }
 
-module.exports = { createOrchestrator, SPACE };
+module.exports = { createOrchestrator, createCentreTools, resolveProject: resolveProjectIn, SPACE };

@@ -30,6 +30,15 @@ contextBridge.exposeInMainWorld("voiceSettings", {
   get: () => ipcRenderer.invoke("voice:settings:get"),
   // A tab asked for while the window is open.
   onShow: cb => ipcRenderer.on("voice:settings:show", (_e, pane) => cb(pane)),
+  // A shortcut set elsewhere (by voice, in Live Mode) while the page is open: cb({ name, value }) writes it in; main
+  // is told once it did, so it need not reload the page (which would lose its unsaved edits).
+  onHotkey: cb => ipcRenderer.on("voice:settings:hotkey", (_e, x) => {
+    let took = false;
+    try { took = cb({ name: String(x?.name ?? ""), value: String(x?.value ?? "") }) === true; } catch {}
+    if (took) ipcRenderer.invoke("voice:settings:hotkey-applied", x?.id).catch(() => {});
+  }),
+  // Whether any tab has unsaved edits, as they come and go.
+  dirty: on => ipcRenderer.invoke("voice:settings:dirty", on === true).catch(() => {}),
   devices: () => ipcRenderer.invoke("voice:settings:devices"),
   // The built-in rewriting instructions under these choices: {language, promptLanguage} -> {clean, prompt}.
   instructions: choice => ipcRenderer.invoke("voice:settings:instructions", choice),
@@ -64,6 +73,12 @@ contextBridge.exposeInMainWorld("voiceSettings", {
   commands: {
     get: () => ipcRenderer.invoke("voice:commands:get"),
     set: patch => ipcRenderer.invoke("voice:commands:set", patch)
+  },
+  // Live Mode: get() -> {settings, defaults, voices, backends, languages, idle, hasKey, shortcut} (never a key);
+  // set(patch) applies at once -> the same with {ok: true, warning} or {ok: false, error}.
+  liveMode: {
+    get: () => ipcRenderer.invoke("voice:livemode:get"),
+    set: patch => ipcRenderer.invoke("voice:livemode:set", patch)
   },
   // Network: the proxy settings (a password goes in, never out), saved on their own; test() uses what is entered.
   network: {

@@ -550,6 +550,28 @@
   window.gitFooter = { render: renderFooter };
   // Scrolled: other rows are on screen now.
   list.addEventListener('scroll', () => askShown(true), { passive: true });
-  window.gitPanel = { render, getShown, setDraft: (node, root, message) => { const key = JSON.stringify([node || 'local', root]); if (message) drafts.set(key, message); else drafts.delete(key); render(); }, getActive: () => repositories.get(activeKey), getRepos: () => [...repositories.values()], setActive: key => { if (repositories.has(key)) { activeKey = key; window.gitFooter?.render(); } } };
+  // For the interface driven by name (Live Mode, live-mode-view.js): a repository brought into view - its group and
+  // itself opened, whatever of it was folded opened again - and made the active one. false when it is not listed.
+  function reveal(key) {
+    select('git');
+    const node = repositories.get(key);
+    if (!node) return false;
+    const inside = `[${JSON.stringify(key)},`;
+    for (const id of [...expanded.keys()]) if (id.startsWith(inside)) expanded.delete(id);
+    if (!byProject) expanded.set(key, true);
+    else for (const p of getRepoProjects(node.node || 'local', node.repo)) { expanded.set(`project:${p.key}`, true); expanded.set(getRepoExpandId(key, p.key), true); }
+    activeKey = key;
+    render();
+    [...list.querySelectorAll('[data-repo]')].find(el => el.dataset.repo === key && el.open)?.scrollIntoView({ block: 'nearest' });
+    return true;
+  }
+  function setFilter(text) {
+    $('gitFilter').value = text;
+    if (text) $('gitFilterBar').hidden = false;
+    filter = text.toLocaleLowerCase();
+    render();
+  }
+  const getView = () => ({ tab: selected, scope, byProject, sort: sortMode, filter, hiddenProjects: hiddenProjects.size, repositories: repositories.size });
+  window.gitPanel = { select, getView, setByProject, setSort, setFilter, showAllProjects, reveal, render, getShown, setDraft: (node, root, message) => { const key = JSON.stringify([node || 'local', root]); if (message) drafts.set(key, message); else drafts.delete(key); render(); }, getActive: () => repositories.get(activeKey), getRepos: () => [...repositories.values()], setActive: key => { if (repositories.has(key)) { activeKey = key; window.gitFooter?.render(); } } };
   select(selected);
 })();

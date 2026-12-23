@@ -1,9 +1,9 @@
 // The app's Settings page. General (language, theme, edge menu, updates) applies at once through window.prefs; the
 // voice settings - a port of VoiceTray's SettingsWindow plus the two hotkeys, the modes, the dictionary and the models
 // - are one record over five tabs (Models, Dictation, Dictionary, Read aloud, Meetings) saved by one Save; Commands applies at once
-// (settings-commands.js); Network (the proxy) has a Save of its own. Secrets never come here: the page knows only
-// whether an API key or the proxy password is saved, and an empty field keeps it - removing one takes the explicit
-// button.
+// (settings-commands.js), and so does Live Mode (settings-live-mode.js); Network (the proxy) has a Save of its own.
+// Secrets never come here: the page knows only whether an API key or the proxy password is saved, and an empty field
+// keeps it - removing one takes the explicit button.
 // Uses $, esc, icon, t and tn from common.js.
 
 const PSEUDO_DEVICES = ["default", "communications"];
@@ -87,6 +87,7 @@ function setDirty(tab, on) {
   const button = document.querySelector(`[role="tab"][data-value="${tab}"]`);
   button.classList.toggle("dirty", on);
   button.title = on ? t("settings.voice.unsaved") : "";
+  window.voiceSettings.dirty?.(dirty.size > 0); // main reloads the page for a shortcut set by voice only without them
 }
 
 function segHtml(options, value) {
@@ -470,6 +471,21 @@ for (const btn of document.querySelectorAll("[data-reset]")) {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
+// A shortcut set by voice while this page is open (Live Mode): already saved, so it goes into the field and into
+// what the page holds as saved, without marking an unsaved edit - the next Save carries it, never the old one, and
+// the other unsaved edits stay as they are. -> true once written (main then does not reload the page).
+window.voiceSettings.onHotkey?.(({ name, value }) => {
+  const field = $(FIELD_OF[`hotkeys.${name}`] || "");
+  if (!field || !value || !st.data?.settings?.hotkeys) return false;
+  field.value = value;
+  st.data.settings.hotkeys = { ...st.data.settings.hotkeys, [name]: value };
+  renderCaps(field);
+  field.classList.remove("invalid", "warned");
+  const slot = field.closest(".vs-field")?.querySelector("[data-err]");
+  if (slot) slot.textContent = "";
+  if (name === "readAloud") renderReadAloudHint();
+  return true;
+});
 
 // ---------- events ----------
 for (const id of ["cancel", "close"]) $(id).addEventListener("click", () => window.close());

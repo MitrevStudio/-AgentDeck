@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="files.css">
 <link rel="stylesheet" href="session-items.css">
 <link rel="stylesheet" href="meetings/ui/meetings.css">
+<link rel="stylesheet" href="live-mode.css">
 <script src="i18n.js"></script>
 </head>
 <body>
@@ -26,6 +27,8 @@
       <div class="logo">⌘</div>
       <!-- One quiet row of icons: the search is a popup (palette-ui.js), not a field, so it needs no field of its own. -->
       <span class="side-tools">
+        <!-- Live Mode (live-mode-view.js draws its icon): the whole window for a spoken conversation that runs the app. -->
+        <button id="liveModeBtn" class="icon-btn live-mode-btn" data-i18n-title="liveMode.button.title" data-i18n-aria-label="liveMode.title" aria-pressed="false"></button>
         <button id="openPalette" class="icon-btn" data-i18n-title="palette.open"><span data-icon="search"></span></button>
         <button id="usage" class="icon-btn" data-i18n-title="usage.button.title" aria-pressed="false"><span data-icon="chart"></span></button>
         <button id="voiceHistory" class="icon-btn" data-i18n-title="manager.history.title"><span data-icon="clock"></span></button>
@@ -111,6 +114,10 @@
   </aside>
 </main>
 <section id="usageView" class="usage-view" tabindex="-1" data-i18n-aria-label="usage.title" hidden></section>
+<!-- Live Mode (live-mode-view.js): in place of everything else in the window while a spoken conversation is on. -->
+<section id="liveModeView" class="live-mode" tabindex="-1" data-i18n-aria-label="liveMode.title" hidden></section>
+<!-- A conversation with a phone is on (live-mode-view.js): said here for as long, with a way to end it. -->
+<div id="liveModePhone" class="lm-phone" role="status" hidden></div>
 <!-- Search (palette-ui.js). -->
 <div class="pal-back" id="palette" hidden>
   <div class="pal" role="dialog" data-i18n-aria-label="palette.title">
@@ -153,6 +160,7 @@
 <script src="../node_modules/@xterm/addon-unicode11/lib/addon-unicode11.js"></script>
 <script src="../node_modules/@xterm/addon-web-links/lib/addon-web-links.js"></script>
 <script src="shared/term-links.js"></script>
+<script src="shared/live-mode-keys.js"></script>
 <script src="workspace-ui.js"></script>
 <script src="nodes-ui.js"></script>
 <script src="device-view.js"></script>
@@ -176,6 +184,8 @@
 <script src="palette-ui.js"></script>
 <script src="limits-ui.js"></script>
 <script src="usage-view.js"></script>
+<script src="live-mode-stage.js"></script>
+<script src="live-mode-view.js"></script>
 <script src="keys-ui.js"></script>
 </body>
 </html>

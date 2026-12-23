@@ -178,6 +178,7 @@
   const savedWidth = Number(store.get(WIDTH_KEY));
   if (savedWidth > 0) main.style.setProperty("--setup-w", `${savedWidth}px`);
 
-  window.agentSetupUi = { sync, toggle: () => setOpen(!open) };
+  // isOpen, setOpen: for the interface driven by name (Live Mode, live-mode-view.js).
+  window.agentSetupUi = { sync, toggle: () => setOpen(!open), isOpen: () => open, setOpen: next => { if (Boolean(next) !== open) setOpen(Boolean(next)); } };
   setOpen(store.get(OPEN_KEY) === "1", false);
 })();

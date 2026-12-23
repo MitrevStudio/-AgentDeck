@@ -203,6 +203,33 @@ contextBridge.exposeInMainWorld("meetings", {
   // status, levels, warning, screenshot, ended, job, compression, changed
   onEvent: cb => ipcRenderer.on("meetings:event", (_e, name, data) => cb(name, data))
 });
+// Live Mode (live-mode/index.js in main; live-mode-view.js draws it): one spoken conversation that runs the app. The
+// conversation lives in main and outlives a reload of the page.
+contextBridge.exposeInMainWorld("liveMode", {
+  // -> { ok: true } | { ok: false, error }: the conversation is being set up; its states arrive as events.
+  start: () => ipcRenderer.invoke("livemode:start"),
+  stop: () => ipcRenderer.invoke("livemode:stop"),
+  mute: on => ipcRenderer.invoke("livemode:mute", Boolean(on)),
+  // -> { state: { state, muted, error, startedAt, seconds }, transcript: [{ who, id, text, final }], activity, sessions, views }
+  state: () => ipcRenderer.invoke("livemode:state"),
+  // What the user did on a card or in the strip: { viewId, action, value }.
+  action: payload => ipcRenderer.invoke("livemode:action", payload),
+  // A typed message instead of a spoken one.
+  text: text => ipcRenderer.invoke("livemode:text", String(text)),
+  // state | levels | transcript | activity | sessions | view (.tmp/live-mode/DESIGN.md, Contract 3)
+  onEvent: cb => ipcRenderer.on("livemode:event", (_e, ev) => cb(ev)),
+  // A conversation with a paired phone (live-mode/remote.js), of which the window only tells and which it can end:
+  // { on, name, state, away, since }.
+  phone: () => ipcRenderer.invoke("livemode:phone"),
+  endPhone: () => ipcRenderer.invoke("livemode:phone-end"),
+  onPhone: cb => ipcRenderer.on("livemode:phone", (_e, s) => cb(s)),
+  // The interface by name (live-mode/ui-bridge.js): main asks { id, command, args }, the page looks the command up
+  // in its own fixed table (live-mode-view.js) and answers { id, page, ok, result | error }; page: this load of the
+  // page is there ({ page, state: "ready" }) or goes ("gone").
+  onCommand: cb => ipcRenderer.on("livemode:command", (_e, msg) => cb(msg)),
+  answer: msg => ipcRenderer.invoke("livemode:answer", msg),
+  page: msg => ipcRenderer.invoke("livemode:page", msg)
+});
 // UI language and theme, read before the page renders; i18n.js applies them.
 contextBridge.exposeInMainWorld("prefs", {
   ...ipcRenderer.sendSync("prefs:get"),

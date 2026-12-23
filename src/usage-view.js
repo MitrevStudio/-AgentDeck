@@ -281,6 +281,17 @@ window.addEventListener("keydown", e => {
 // Searching is about sessions.
 new ResizeObserver(() => { if (uv.open && usage) renderChart(); }).observe($("usageView"));
 
+// For the interface driven by name (Live Mode, live-mode-view.js): the view opened or closed, its period and measure.
+window.usageView = {
+  open: on => { if (Boolean(on) !== uv.open) openUsage(Boolean(on)); },
+  state: () => ({ open: uv.open, period: uv.period, metric: uv.metric }),
+  set({ period, metric }) {
+    if (PERIODS.some(p => p[0] === period)) uv.period = period;
+    if (metric === "cost" || metric === "tokens") uv.metric = metric;
+    if (uv.open) renderUsage();
+  }
+};
+
 // Figures follow the scans; a running session's numbers are refreshed every so often while the window is in view.
 watchUsage(() => {
   if (uv.open) renderUsage();

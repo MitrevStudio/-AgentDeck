@@ -22,6 +22,10 @@
         ["Ctrl+,", t("keys.settings")],
         ["Ctrl+Shift+H", t("keys.history")],
         ["Ctrl+Shift+U", t("keys.usage")],
+        // As written in shared/live-mode-keys.js, which the Settings window's Live Mode tab shows too.
+        [LIVE_MODE_KEYS.toggle, t("keys.liveMode")],
+        [LIVE_MODE_KEYS.mute, t("keys.liveModeMute")],
+        [LIVE_MODE_KEYS.compact, t("keys.liveModeCompact")],
         ["F5", t("keys.rescan")],
         ["F1", t("keys.help")]
       ]],
@@ -49,5 +53,5 @@
   }, true);
 
   // Not window.keysPanel: that name is the element's.
-  window.shortcutsHelp = { toggle };
+  window.shortcutsHelp = { toggle, isOpen: () => !box.hidden };
 })();

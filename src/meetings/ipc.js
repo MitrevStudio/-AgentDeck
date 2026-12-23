@@ -88,21 +88,11 @@ async function readSizes(store, project, ids) {
   return sizes;
 }
 
-function registerIpc({ getWindow, use, project, placeOf, firstLook, prepareOnce, state, media, openSettings, send }) {
-  function handle(channel, fn) {
-    ipcMain.handle(`meetings:${channel}`, async (event, ...args) => {
-      const win = getWindow();
-      if (!win || win.isDestroyed() || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) {
-        return { ok: false, code: "accessDenied", message: t("errors.accessDenied") };
-      }
-      try {
-        return { ok: true, value: await fn(...args) };
-      } catch (error) {
-        const { code } = problem(error), key = `errors.${code}`;
-        return { ok: false, code, message: t(key) === key ? t("errors.meetingsUnexpected") : t(key) };
-      }
-    });
-  }
+// What the window can ask for, by the name of its channel: the same functions for the IPC below and for a caller in
+// this process (app.js `api`, Live Mode's tools). Each checks its own arguments.
+function createCalls({ use, project, placeOf, firstLook, prepareOnce, state, media, openSettings, send }) {
+  const calls = {};
+  const handle = (channel, fn) => { calls[channel] = fn; };
   // Both of them checked, then fn(project, id).
   const ofMeeting = fn => (dir, id, ...rest) => fn(project(dir), meetingId(id), ...rest);
   const keyOf = async (dir, id) => `${await placeOf(dir)}|${id}`;
@@ -277,6 +267,24 @@ function registerIpc({ getWindow, use, project, placeOf, firstLook, prepareOnce,
     return target;
   }));
   handle("settings", pane => openSettings(pane === "meetings" ? "meetings" : "models"));
+  return calls;
 }
 
-module.exports = { registerIpc };
+function registerIpc({ getWindow, calls }) {
+  for (const [channel, fn] of Object.entries(calls)) {
+    ipcMain.handle(`meetings:${channel}`, async (event, ...args) => {
+      const win = getWindow();
+      if (!win || win.isDestroyed() || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) {
+        return { ok: false, code: "accessDenied", message: t("errors.accessDenied") };
+      }
+      try {
+        return { ok: true, value: await fn(...args) };
+      } catch (error) {
+        const { code } = problem(error), key = `errors.${code}`;
+        return { ok: false, code, message: t(key) === key ? t("errors.meetingsUnexpected") : t(key) };
+      }
+    });
+  }
+}
+
+module.exports = { createCalls, registerIpc };

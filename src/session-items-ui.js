@@ -195,6 +195,12 @@
     if (act === "link") return openTermLink(it.url);
     if (act === "file") return openPath(target, it.path, it.name);
   });
+  // For the interface driven by name (Live Mode, live-mode-view.js): the panel's part and this part's list.
+  window.sessionItemsUi = {
+    state: () => ({ part, tab: shownTab }),
+    setPart: next => { if (next === "session" || next === "setup") { setPart(next); sync(true); } },
+    setTab: name => { if (TABS.includes(name)) { shownTab = name; keep(TAB_KEY, shownTab); if (active() && target) render(); } }
+  };
   setPart(part);
   sync(false);
 })();

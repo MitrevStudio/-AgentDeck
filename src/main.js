@@ -22,6 +22,8 @@ const { focusSession, allowForeground, terminalWindows, raiseNewTerminal } = req
 const { createLog } = require("./shared/log-file");
 const promptLaunch = require("./host/prompt-launch");
 const { createOrchestrator } = require("./orchestrator");
+const { createAppActions } = require("./live-mode/app-actions");
+const { initLiveMode } = require("./live-mode");
 const { createEdgeBar } = require("./edge-bar");
 const { createTaskbarMonitor } = require("./taskbar-monitor");
 const { makeIcon } = require("./app-icon");
@@ -47,7 +49,7 @@ const { findIdea } = require("./shared/editors");
 const { HostError } = require("./host/errors");
 const { readAgentSetup } = require("./host/agent-setup");
 const { shapeItems, shapeImage } = require("./host/session-items");
-const { getProject, isPinned, setPin, setGroups, unpinEmptyGroups, repin, keyOf, keyify } = require("./host/registry");
+const { keyOf } = require("./host/registry");
 const atomicFile = require("./shared/atomic-file");
 // AgentDeck's own terminal tabs (prefs "sessionsIn": "tabs"); their output goes to the manager window only.
 function sendToManager(channel, payload) {
@@ -217,28 +219,35 @@ function getWorkspaceView() {
   return { ...workspace.snapshot(), terminals: list.map(x => (!x.node && keepWarm.isOn(x.id) ? { ...x, keepWarm: true } : x)) };
 }
 // Quitting leaves AgentDeck's own terminals running (the next start attaches to them again); the tray's "Stop all
-// terminals and quit" ends them, asked first while any runs.
-async function stopAllAndQuit() {
-  const running = terminals.countRunning();
-  if (running) {
-    // They end for every device that has them open: the devices that do are named.
-    const names = nodeNames();
-    const others = [...new Set(host.tabs().filter(x => !x.exited).flatMap(x => x.viewers.filter(v => v.id !== "").map(v => desk.nameOr(names, v.id))))];
-    const options = {
-      type: "warning", buttons: [t("quit.stopAll.confirm"), t("common.cancel")], defaultId: 1, cancelId: 1, noLink: true,
-      title: t("app.name"), message: tn("quit.stopAll.message", running),
-      detail: t("quit.stopAll.detail") + (others.length ? `\n\n${t("term.viewers", { names: others.join(", ") })}` : "")
-    };
-    const owner = managerWin && !managerWin.isDestroyed() && managerWin.isVisible() ? managerWin : null;
-    if ((owner ? dialog.showMessageBoxSync(owner, options) : dialog.showMessageBoxSync(options)) !== 0) return;
-  }
-  // Asked before anything stops: the answer can be no.
-  if (!(await meetings.confirmQuit())) return;
+// terminals and quit" ends them, asked first while any runs. The order of it is the action's (live-mode/app-actions.js
+// window.stopAllAndQuit: the system's question unless the user already said yes aloud in Live Mode, then a recording
+// meeting's question, then the stop); its parts are here.
+const stopAllAndQuit = opts => getAppActions().window.stopAllAndQuit(opts);
+// The system's question -> whether the user said yes.
+function askStopAll(running) {
+  // They end for every device that has them open: the devices that do are named.
+  const names = nodeNames();
+  const others = [...new Set(host.tabs().filter(x => !x.exited).flatMap(x => x.viewers.filter(v => v.id !== "").map(v => desk.nameOr(names, v.id))))];
+  const options = {
+    type: "warning", buttons: [t("quit.stopAll.confirm"), t("common.cancel")], defaultId: 1, cancelId: 1, noLink: true,
+    title: t("app.name"), message: tn("quit.stopAll.message", running),
+    detail: t("quit.stopAll.detail") + (others.length ? `\n\n${t("term.viewers", { names: others.join(", ") })}` : "")
+  };
+  const owner = managerWin && !managerWin.isDestroyed() && managerWin.isVisible() ? managerWin : null;
+  return (owner ? dialog.showMessageBoxSync(owner, options) : dialog.showMessageBoxSync(options)) === 0;
+}
+async function stopAllNow() {
   // The layout stays as it is: the next start opens its panes anew (agents resume their sessions).
   await saveWorkspaceFinal();
   stoppingAll = true;
   terminals.stopAll();
   app.quit();
+}
+// The manager window out of sight; the app stays in the tray and showManager() brings the window back as it was.
+function hideManager() {
+  if (!managerWin || managerWin.isDestroyed()) return false;
+  managerWin.hide();
+  return true;
 }
 // The layout is saved in userData/workspace.json (a second after a change, and on quit) with what runs in each pane,
 // so the next start puts it back (restoreWorkspace). Not while it is being restored, nor once quitting began: the
@@ -404,6 +413,9 @@ const { isAgent, SESSION_ID } = launch;
 // What a peer may ask of this computer - for now only to look: the projects and sessions, the live status, the git
 // status. What changes here is pushed to every connected peer.
 const writeMeshLog = createLog("mesh.log");
+// Live Mode's diary (live-mode/index.js): states, codes and times - never a key, an SDP or anything that was said.
+const writeLiveModeLog = createLog("live-mode.log");
+let liveMode = null;
 const meshLog = line => writeMeshLog(`${new Date().toISOString()} ${line}`);
 // The terminals of other computers (docs/SHARED-SESSIONS.md 5.1). remoteLists: each computer's whole list (every
 // terminal it has, whoever opened it; only this node's own from a host without terminals: 2), as terminals.list and
@@ -648,7 +660,7 @@ async function remoteHomeTerminal(node) {
   return remoteLaunch(node, { kind: "shell", cwd: home });
 }
 // What the peers may ask of this computer, and what it pushes to them (mesh/serve.js).
-const served = createServed({ host, trash: f => shell.trashItem(f), env: async () => terminalEnv(process.env, await network.terminalProxy().catch(() => null)) });
+const served = createServed({ host, voice: () => liveMode?.phone || null, trash: f => shell.trashItem(f), env: async () => terminalEnv(process.env, await network.terminalProxy().catch(() => null)) });
 const links = createLinks({ dir: path.join(app.getPath("userData"), "node"), defaultName: os.hostname(), kind: "desktop", version: app.getVersion(), api: served.api, log: meshLog });
 served.attach(links);
 
@@ -856,6 +868,12 @@ async function askSession(node, agent, id, here, method, more) {
     throw e;
   }
 }
+// What becomes a row of the queue, for the dialog's IPC and for Live Mode's tools (app-actions.js `files`): a file or
+// a folder from one side into a folder of the other; a copy, or a move across volumes, done on that computer; a file
+// of this computer offered to a phone linked now (docs/FILES.md 3.6). Each answers the row, or throws a host error.
+const sendFiles = (from, to) => transfers.send({ from: { node: filesNode(from?.node), path: text(from?.path) }, to: { node: filesNode(to?.node), folder: text(to?.folder) } });
+const copyFiles = (node, from, to, move) => transfers.copy({ node: filesNode(node), from: text(from), to: text(to), move: move === true });
+const offerFile = (node, file) => transfers.offer({ node: phoneNode(node), path: text(file) });
 async function filesAnswer(work) {
   try { return { value: await work() }; } catch (e) {
     const code = e?.code === "closed" ? "offline" : typeof e?.code === "string" ? e.code : "";
@@ -1172,6 +1190,7 @@ async function openTab(cwd, command, meta, env, place = "tab", argv = null) {
   if (place !== "tab" && shown) workspace.split(shown.id, id, place);
   else workspace.addTab(getSpaceFor(cwd), id);
   showManager();
+  return id;
 }
 // One of this computer's terminals comes up in the window: its pane, or a new tab in its project's space when it has
 // none here (hidden, or opened from another device).
@@ -1266,9 +1285,10 @@ async function launchFresh(cwd, handoff, place = "tab") {
     throw e;
   }
 }
-function launchNew(agent, cwd, place = "tab") {
+// inTab: an AgentDeck terminal whatever the "sessions open in" setting (Live Mode). -> the terminal's id there.
+function launchNew(agent, cwd, place = "tab", inTab = false) {
   const { command, argv, meta } = launch.newCommand(agent, cwd);
-  return launchTerminal(cwd, command, meta, false, place, argv);
+  return launchTerminal(cwd, command, meta, inTab, place, argv);
 }
 // "Move here": a session running in another terminal is stopped there (launch.takeOverSession) and resumed in an
 // AgentDeck tab.
@@ -1277,11 +1297,12 @@ async function moveToTab(agent, id) {
   await launchAgent(agent, id, entry.cwd, true);
 }
 // A new session that starts on a prompt (voice commands, the command centre): the prompt travels in a file the
-// terminal reads and deletes (launch.promptCommand); one whose terminal never started goes at once.
-async function launchNewWithPrompt(agent, cwd, prompt) {
+// terminal reads and deletes (launch.promptCommand); one whose terminal never started goes at once. inTab: an AgentDeck
+// terminal whatever the setting (Live Mode: only such a session can be typed into). -> the terminal's id there.
+async function launchNewWithPrompt(agent, cwd, prompt, inTab = false) {
   const { command, argv, meta, undo } = launch.promptCommand(agent, cwd, prompt);
   try {
-    await launchTerminal(cwd, command, meta, false, "tab", argv);
+    return await launchTerminal(cwd, command, meta, inTab, "tab", argv);
   } catch (e) {
     undo();
     throw e;
@@ -1294,21 +1315,26 @@ function renameTab(tabId, name) {
   const before = workspace.snapshot().tabs[tabId]?.name;
   if (!workspace.renameTab(tabId, name)) return false;
   const tab = workspace.snapshot().tabs[tabId];
-  if (tab.name && tab.name !== before) nameClaudeSession(tab);
+  if (tab.name && tab.name !== before) nameTabsSession(tab);
   return true;
 }
 // Only a tab of one pane: in a split tab the name belongs to no single session. Only a terminal of this computer
 // (terminals.getTabs() has no others): the transcript of a session running elsewhere is that computer's to write.
-// The two lines are what /rename writes (checked against Claude Code 2.1.317): the title, and the name its prompt shows.
-function nameClaudeSession(tab) {
+function nameTabsSession(tab) {
   const term = terminals.getTabs().find(x => x.id === tab.root?.term && x.agent === "Claude" && x.sessionId);
-  const file = term && findTranscript(term.sessionId);
-  if (!file) return;
+  if (term) nameClaudeSession(term.sessionId, tab.name).catch(() => {});
+}
+// The two lines are what /rename writes (checked against Claude Code 2.1.317): the title, and the name its prompt shows.
+// -> false: there is no transcript to write them to (nothing was said in that session yet).
+async function nameClaudeSession(sessionId, name) {
+  const file = findTranscript(sessionId), title = String(name).trim().slice(0, 80);
+  if (!file || !title) return false;
   const lines = [
-    { type: "custom-title", customTitle: tab.name, sessionId: term.sessionId },
-    { type: "agent-name", agentName: tab.name, sessionId: term.sessionId },
+    { type: "custom-title", customTitle: title, sessionId },
+    { type: "agent-name", agentName: title, sessionId },
   ];
-  fs.promises.appendFile(file, lines.map(x => `${JSON.stringify(x)}\n`).join("")).catch(() => {});
+  await fs.promises.appendFile(file, lines.map(x => `${JSON.stringify(x)}\n`).join(""));
+  return true;
 }
 // What the window asks of the layout (workspace-ui.js). Closing a pane or a tab hides it: the terminal goes on, for
 // every device (Stop is terminal:stop).
@@ -1394,6 +1420,11 @@ function showManager() {
   meetings.watchSessionEnd(managerWin); // Windows logging off or shutting down: no before-quit
   managerWin.on("closed", () => {
     managerWin = null;
+    // A Live Mode conversation does not go on without its window: nothing else would show it is on (microphone open,
+    // session billed). Its engine closes the session, the peer connection and the microphone. A reload does not close.
+    // (Nothing to do when it is off; one still starting is caught too. A phone's conversation is not this window's: its
+    // microphone is on the phone, and it goes on - liveMode.phone.)
+    if (liveMode) Promise.resolve().then(() => liveMode.stop()).catch(err => console.error("Live Mode did not stop:", err?.message));
     // The app keeps running for the edge menu; say so the first time the window goes away.
     if (!trayHintShown && tray) {
       trayHintShown = true;
@@ -1559,7 +1590,147 @@ function text(v, max = 4096) {
 }
 const isDir = p => { try { return typeof p === "string" && path.isAbsolute(p) && fs.statSync(p).isDirectory(); } catch { return false; } };
 
+// ---------- the desktop's actions by name (live-mode/app-actions.js) ----------
+// What the handlers below did inline, as functions the IPC and Live Mode's tools both call.
+// "Stop": a session running without a terminal here, on this computer or on another one (launch.stopSession).
+function stopSession(node, agent, id) {
+  if (!node) return launch.stopSession(text(agent), text(id));
+  if (!links.online(text(node, 64))) throw new HostError("offline");
+  return links.call(text(node, 64), "sessions.stop", { agent: text(agent), id: text(id) });
+}
+// Deletes a session (launch.deleteSession): a Claude or Codex transcript goes to the Recycle Bin, an OpenCode
+// session is deleted by its CLI. The windows hear about it as "data:changed".
+async function deleteSession(agent, id) {
+  if (!SESSION_ID.test(text(id)) || !isAgent(agent)) throw new Error(t("errors.invalidSession"));
+  await launch.deleteSession(agent, id, f => shell.trashItem(f));
+  return true;
+}
+// Brings a running session's own terminal (tab) to the front; pid and folder come from the live registry.
+function focusSessionAsked(agent, id) {
+  if (!SESSION_ID.test(text(id))) throw new Error(t("errors.invalidSession"));
+  notifier?.seen(agent, id);
+  return focusSessionAnywhere({ agent: text(agent), id });
+}
+// A person's keystrokes: on the terminal's computer they make this window the one whose size it has (after the
+// other's HOLD, host/viewers.js). A "reopened after a restart" note is done with once typed into. The terminal's own
+// answers (isReport, host/viewers.js: xterm.js answers a program's questions, replayed ones too) are passed on, but
+// are no one's typing - here, and on another computer's host, which tells them apart itself (mesh/serve.js).
+function typeInto(id, data) {
+  if (typeof id !== "string" || typeof data !== "string" || data.length > 1_000_000) return;
+  const node = remoteTerms.get(id)?.node, typed = !isReport(data);
+  if (node) links.sendBinary(node, frames.encodeInput(id, data));
+  else {
+    if (typed) {
+      host.viewers.input(id, "");
+      terminals.input(id, data);
+    } else terminals.type(id, data);
+  }
+  if (typed && !reopenSeen.has(id)) {
+    reopenSeen.add(id);
+    sendWorkspace();
+  }
+}
+// "Keep the cache warm" of a pane, on or off: a Claude session in a terminal of this computer (keep-warm.js). Not
+// switched on for a terminal whose pane went meanwhile: nothing would show it.
+function setKeepWarm(term, on) {
+  if (on === true && !panedIds.has(term)) throw new HostError("invalidData");
+  return keepWarm.set(term, on === true);
+}
+// Opens the port in the browser, forwarded first when the terminal is on another computer. opts: { https, remember:
+// the port was typed by hand and is kept for the terminal's project - once it could be forwarded: a port of another
+// computer that nobody listens on is refused (portAddress) and not remembered }. -> the address opened.
+async function openPort(term, port, opts) {
+  const url = await portAddress(term, port, opts?.https === true);
+  if (opts?.remember === true) {
+    const { space } = portsTarget(term);
+    setSavedPorts(space, [port, ...getSavedPorts(space).filter(p => p !== port)]);
+  }
+  await shell.openExternal(url);
+  return url;
+}
+// The same address on the clipboard (forwarded first as well). -> the address.
+async function copyPort(term, port) {
+  const url = await portAddress(term, port);
+  await clipboard.writeText(url);
+  return url;
+}
+// "Stop forwarding": the listener here closes with its connections. Nothing to stop for a terminal of this computer.
+async function closePort(term, port) {
+  const { node } = portsTarget(term);
+  if (node !== "") await forwards.close(node, portOf(port));
+  return true;
+}
+// "Forget": a port typed by hand leaves the project's list (a forward of it stays until it is stopped).
+function forgetPort(term, port) {
+  const { space } = portsTarget(term);
+  const gone = portOf(port);
+  setSavedPorts(space, getSavedPorts(space).filter(p => p !== gone));
+  return true;
+}
+// A changed file of a repository of this computer, in the editor chosen in Settings (the Git panel's "open").
+async function openChangedFile(node, root, file) {
+  if (node) throw new Error('Open a terminal on the owning computer to edit remote files.');
+  await gitStatus.diff({ root, file }); // Validate a known repo and changed path.
+  const target = path.resolve(root, file);
+  const realRoot = await fs.promises.realpath(root), realFile = await fs.promises.realpath(target);
+  const relative = path.relative(realRoot, realFile);
+  if (relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('File is outside the repository');
+  // In the editor chosen in Settings, never through the file's default association (which could execute it).
+  if (prefs.get().editor === 'idea') {
+    const idea = findIdea();
+    if (!idea) throw new Error(t('errors.ideaMissing'));
+    // Its window must show: windowsHide would start a not yet running IDE hidden.
+    await spawnDetached(idea, [realFile], { windowsHide: false });
+    return true;
+  }
+  await shell.openExternal('vscode://file/' + realFile.replaceAll('\\', '/').split('/').map(encodeURIComponent).join('/'));
+  return true;
+}
+// The shortcuts as set now: the menu's hotkey and the voice ones (labels such as "Ctrl + Shift + Space").
+function shortcutsView() {
+  let v = {};
+  try { v = require("./voice/settings").load() || {}; } catch {}
+  const k = a => (a ? keyLabel(a, " + ") : "");
+  return { menu: hotkeyLabel(), dictate: k(v.hotkeys?.dictate), readAloud: k(v.hotkeys?.readAloud), editSelection: k(v.hotkeys?.editSelection),
+    ask: k(v.hotkeys?.ask), commandHold: Boolean(voice) && v.commands?.enabled !== false && v.commands?.trigger === "hold" };
+}
+// Claude Code's scratchpad folders (host/scratchpads.js): one instance for Settings -> General and Live Mode's tools.
+const scratchpads = require("./host/scratchpads").createScratchpads();
+// The table itself, made on its first use (everything it names is in place by then). Live Mode takes it from here.
+let appActions = null;
+function getAppActions() {
+  // What the Settings window does over its own IPC (voice/windows.js), by the same functions.
+  const settingsWindow = () => require("./voice/windows");
+  return appActions ||= createAppActions({
+    mesh: meshSettings, meshError: () => meshError,
+    sendFiles, copyFiles, offerFile, transfers, openChangedFile,
+    autostart: on => settingsWindow().autostartAnswer(autostart, on),
+    network, scratchpads, shortcuts: shortcutsView,
+    // Refused in words where voice does not run (no hotkeys to set): the Settings window is not there either.
+    setShortcut: (name, keys) => (voice ? settingsWindow().setShortcut(name, keys) : { ok: false, error: "The voice features are not running on this system, so there is no shortcut to set." }),
+    liveModeSettings: () => settingsWindow().liveModeState(require("./voice/settings")),
+    setLiveModeSettings: patch => settingsWindow().saveLiveMode(require("./voice/settings"), patch),
+    countRunningTerminals: () => terminals.countRunning(), askStopAll, confirmMeetingsQuit: () => meetings.confirmQuit(), stopAllNow, hideManager,
+    readRegistry, saveRegistry, text, isDir, t, gitInfo, getSpaceFor, isOwnFolder: cwd => orchestrator.isOwn(cwd),
+    launchNew, launchNewWithPrompt, launchAgent, launchFresh, launchTerminal, moveToTab,
+    stopSession, deleteSession, focusSession: focusSessionAsked,
+    getWorkspaceView, openTerm, hideTerm, stopTerm, typeInto, renameTab, nameClaudeSession, setKeepWarm, nodeOfTerm, runWorkspaceCommand,
+    nodesView, selfName, remoteLaunch, remoteClone, remoteAddProject, remoteHomeTerminal,
+    forwardsView, listPorts, portAddress, openPort, copyPort, closePort, forgetPort,
+    prefs, updater,
+    showManager, showTab, showSpace: key => { workspace.activateSpace(key); showManager(); },
+    managerWindow: () => (managerWin && !managerWin.isDestroyed() ? managerWin : null),
+    managerInFront: () => Boolean(managerWin && !managerWin.isDestroyed() && managerWin.isVisible() && !managerWin.isMinimized() && managerWin.isFocused()),
+    openSettings: pane => { voice?.openSettings(pane); return Boolean(voice); },
+    openHistory: () => { voice?.openHistory(); return Boolean(voice); },
+    openLink, openPath: p => shell.openPath(p), quit: () => app.quit(),
+    openCentre: async () => { await showTab(await orchestrator.open()); return true; },
+    sendToCentre: s => orchestrator.send(s)
+  });
+}
+
 function registerIpc() {
+  const actions = getAppActions();
   handle("app:get-data", opts => (opts?.cached === true && sessions.get() ? sessions.get() : sessions.scan()));
   // A picker without defaultPath opens in Downloads (Electron 43+; the last folder is no longer remembered), so it
   // starts where the last project was picked, or else beside the most recently registered one.
@@ -1571,102 +1742,25 @@ function registerIpc() {
     if (result.canceled || !result.filePaths[0]) return readRegistry();
     const p = path.resolve(result.filePaths[0]);
     pickedFrom = path.dirname(p);
-    const data = readRegistry();
-    data.removed = data.removed.filter(x => x !== norm(p));
-    if (!getProject(data, p)) data.projects.push({ name: path.basename(p) || p, path: p });
-    data.lastAdded = p;
-    return saveRegistry(data);
+    return actions.projects.add(p);
   });
   // remember: false when it only leaves with its last deleted session - a new session there brings it back.
-  handle("project:remove", (p, remember) => {
-    text(p);
-    const data = readRegistry();
-    const n = keyify(p);
-    data.projects = data.projects.filter(x => keyOf(x) !== n);
-    if (remember !== false && !data.removed.includes(n)) data.removed.push(n);
-    unpinEmptyGroups(data);
-    return saveRegistry(data);
-  });
-  handle("project:rename", (p, name) => {
-    text(p);
-    text(name, 1000);
-    const data = readRegistry();
-    const item = getProject(data, p);
-    if (item && name.trim()) item.name = name.trim().slice(0, 80);
-    return saveRegistry(data);
-  });
+  handle("project:remove", (p, remember) => actions.projects.remove(p, remember));
+  handle("project:rename", (p, name) => actions.projects.rename(p, name));
   // The list in the user's own order (all projects, as shown); each pinned item is pinned where it now is. groupOf:
   // the group ids ("" for none) of the projects that changed groups.
-  handle("project:arrange", (paths, groupOf) => {
-    if (!Array.isArray(paths) || paths.length > 10000) throw new Error(t("errors.invalidData"));
-    const at = new Map(paths.map((p, i) => [keyify(text(p)), i]));
-    const data = readRegistry();
-    setGroups(data, groupOf, text);
-    const rank = x => at.get(keyOf(x)) ?? paths.length;
-    data.projects.sort((a, b) => rank(a) - rank(b));
-    repin(data);
-    data.order = "custom";
-    return saveRegistry(data);
-  });
+  handle("project:arrange", (paths, groupOf) => actions.projects.arrange(paths, groupOf));
   // Into a group (id) or out of it (""), keeping the order and the order mode as they are.
-  handle("project:set-group", (p, id) => {
-    const data = readRegistry();
-    setGroups(data, { [text(p)]: id === "" ? "" : text(id, 64) }, text);
-    unpinEmptyGroups(data);
-    return saveRegistry(data);
-  });
-  handle("project:restore-order", () => {
-    const data = readRegistry();
-    data.order = "custom";
-    return saveRegistry(data);
-  });
-  handle("project:sort-by-activity", () => {
-    const data = readRegistry();
-    data.order = "activity";
-    return saveRegistry(data);
-  });
-  handle("project:pin", (p, slot) => {
-    const data = readRegistry();
-    setPin(getProject(data, text(p)), slot);
-    return saveRegistry(data);
-  });
+  handle("project:set-group", (p, id) => actions.projects.setGroup(p, id));
+  handle("project:restore-order", () => actions.projects.setOrder("custom"));
+  handle("project:sort-by-activity", () => actions.projects.setOrder("activity"));
+  handle("project:pin", (p, slot) => actions.projects.pin(p, slot));
   // Empty, or holding the project `p` in its place.
-  handle("group:create", p => {
-    const data = readRegistry();
-    const group = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: t("manager.projectGroup.newName") };
-    data.groups.push(group);
-    const item = p ? getProject(data, text(p)) : null;
-    if (!item) return saveRegistry(data);
-    if (isPinned(item)) group.pin = item.pin;
-    delete item.pin;
-    item.group = group.id;
-    unpinEmptyGroups(data);
-    return saveRegistry(data);
-  });
-  handle("group:rename", (id, name) => {
-    text(id, 64);
-    text(name, 1000);
-    const data = readRegistry();
-    const group = data.groups.find(g => g.id === id);
-    if (group && name.trim()) group.name = name.trim().slice(0, 80);
-    return saveRegistry(data);
-  });
-  handle("group:pin", (id, slot) => {
-    text(id, 64);
-    const data = readRegistry();
-    setPin(data.groups.find(g => g.id === id), slot);
-    return saveRegistry(data);
-  });
+  handle("group:create", p => actions.groups.create(p));
+  handle("group:rename", (id, name) => actions.groups.rename(id, name));
+  handle("group:pin", (id, slot) => actions.groups.pin(id, slot));
   // Its projects stay where they are, outside any group.
-  handle("group:delete", id => {
-    text(id, 64);
-    const data = readRegistry();
-    data.groups = data.groups.filter(g => g.id !== id);
-    for (const x of data.projects) {
-      if (x.group === id) delete x.group;
-    }
-    return saveRegistry(data);
-  });
+  handle("group:delete", id => actions.groups.remove(id));
   // place (optional): "tab", "right" or "down" - where in AgentDeck's window (PLACES).
   const placeOf = p => (PLACES.includes(p) ? p : "tab");
   handle("launch:folder", async (p, place) => { await launchTerminal(text(p), null, {}, false, placeOf(place)); return true; });
@@ -1708,31 +1802,9 @@ function registerIpc() {
     await moveToTab(text(agent), text(id));
     return true;
   });
-  // "Stop": a session running without a terminal here, on this computer or on another one (launch.stopSession).
-  handle("session:stop", (node, agent, id) => {
-    if (!node) return launch.stopSession(text(agent), text(id));
-    if (!links.online(text(node, 64))) throw new HostError("offline");
-    return links.call(text(node, 64), "sessions.stop", { agent: text(agent), id: text(id) });
-  });
-  // A person's keystrokes: on the terminal's computer they make this window the one whose size it has (after the
-  // other's HOLD, host/viewers.js). A "reopened after a restart" note is done with once typed into. The terminal's own
-  // answers (isReport, host/viewers.js: xterm.js answers a program's questions, replayed ones too) are passed on, but
-  // are no one's typing - here, and on another computer's host, which tells them apart itself (mesh/serve.js).
-  ipcMain.on("terminal:input", (e, id, data) => {
-    if (!trusted(e) || typeof id !== "string" || typeof data !== "string" || data.length > 1_000_000) return;
-    const node = remoteTerms.get(id)?.node, typed = !isReport(data);
-    if (node) links.sendBinary(node, frames.encodeInput(id, data));
-    else {
-      if (typed) {
-        host.viewers.input(id, "");
-        terminals.input(id, data);
-      } else terminals.type(id, data);
-    }
-    if (typed && !reopenSeen.has(id)) {
-      reopenSeen.add(id);
-      sendWorkspace();
-    }
-  });
+  handle("session:stop", (node, agent, id) => stopSession(node, agent, id));
+  // A person's keystrokes (typeInto above).
+  ipcMain.on("terminal:input", (e, id, data) => { if (trusted(e)) typeInto(id, data); });
   // A pane's fit: the size it wants (a want, host/viewers.js) - the terminal takes it while this window drives or
   // nobody does. Remembered for "Use my size" and for attaching again.
   ipcMain.on("terminal:resize", (e, id, cols, rows) => {
@@ -1761,49 +1833,16 @@ function registerIpc() {
   });
   // Stop: the terminal ends on its computer, for every device (asked first in the window).
   handle("terminal:stop", id => stopTerm(text(id, 64)));
-  // "Keep the cache warm" of a pane, on or off: a Claude session in a terminal of this computer (keep-warm.js). Not
-  // switched on for a terminal whose pane went meanwhile: nothing would show it.
-  handle("terminal:keep-warm", (id, on) => {
-    const term = text(id, 64);
-    if (on === true && !panedIds.has(term)) throw new HostError("invalidData");
-    return keepWarm.set(term, on === true);
-  });
+  handle("terminal:keep-warm", (id, on) => setKeepWarm(text(id, 64), on));
   // A link clicked in a terminal.
   handle("link:open", url => openLink(text(url, 8192)));
   // The "Ports" menu of a pane (listPorts, portAddress above). The list is read when the menu opens, never on a timer.
   handle("ports:forwards", () => forwardsView());
   handle("ports:list", id => listPorts(text(id, 64)));
-  // Opens the port in the browser, forwarded first when the terminal is on another computer. opts: { https, remember:
-  // the port was typed by hand and is kept for the terminal's project - once it could be forwarded: a port of another
-  // computer that nobody listens on is refused (portAddress) and not remembered }. -> the address opened.
-  handle("ports:open", async (id, port, opts) => {
-    const term = text(id, 64), url = await portAddress(term, port, opts?.https === true);
-    if (opts?.remember === true) {
-      const { space } = portsTarget(term);
-      setSavedPorts(space, [port, ...getSavedPorts(space).filter(p => p !== port)]);
-    }
-    await shell.openExternal(url);
-    return url;
-  });
-  // The same address on the clipboard (forwarded first as well). -> the address.
-  handle("ports:copy", async (id, port) => {
-    const url = await portAddress(text(id, 64), port);
-    await clipboard.writeText(url);
-    return url;
-  });
-  // "Stop forwarding": the listener here closes with its connections. Nothing to stop for a terminal of this computer.
-  handle("ports:close", async (id, port) => {
-    const { node } = portsTarget(text(id, 64));
-    if (node !== "") await forwards.close(node, portOf(port));
-    return true;
-  });
-  // "Forget": a port typed by hand leaves the project's list (a forward of it stays until it is stopped).
-  handle("ports:forget", (id, port) => {
-    const { space } = portsTarget(text(id, 64));
-    const gone = portOf(port);
-    setSavedPorts(space, getSavedPorts(space).filter(p => p !== gone));
-    return true;
-  });
+  handle("ports:open", (id, port, opts) => openPort(text(id, 64), port, opts));
+  handle("ports:copy", (id, port) => copyPort(text(id, 64), port));
+  handle("ports:close", (id, port) => closePort(text(id, 64), port));
+  handle("ports:forget", (id, port) => forgetPort(text(id, 64), port));
   // The "Files" dialog of a pane (filesSides, previewFile above; file-transfers.js). Every answer but the queue's is
   // { value } or { error, message }. Nothing is read on a timer: a folder is listed when it is opened.
   handle("files:open", id => filesSides(text(id, 64)));
@@ -1814,27 +1853,21 @@ function registerIpc() {
     return transfers.side(filesNode(node)).call(method, params);
   }));
   // A file or a folder from one side into a folder of the other: a row of the queue.
-  handle("files:send", (from, to) => filesAnswer(() => transfers.send({ from: { node: filesNode(from?.node), path: text(from?.path) }, to: { node: filesNode(to?.node), folder: text(to?.folder) } })));
+  handle("files:send", (from, to) => filesAnswer(() => sendFiles(from, to)));
   // A copy, or a move across volumes, done on that computer: a row of the queue too.
-  handle("files:copy", (node, from, to, move) => filesAnswer(() => transfers.copy({ node: filesNode(node), from: text(from), to: text(to), move: move === true })));
+  handle("files:copy", (node, from, to, move) => filesAnswer(() => copyFiles(node, from, to, move)));
   handle("files:preview", (node, file) => filesAnswer(() => previewFile(filesNode(node), text(file))));
-  handle("files:transfers", () => transfers.list());
-  handle("files:stop", id => transfers.stop(text(id, 64)));
-  handle("files:clear", () => transfers.clear());
+  handle("files:transfers", () => actions.files.transfers());
+  handle("files:stop", id => actions.files.stop(id));
+  handle("files:clear", () => actions.files.clear());
   // A file of this computer offered to a phone linked now (docs/FILES.md 3.6): a row of the queue that follows the
   // phone's answers. The phones that could take one: [{ id, name, online }], and again as they come and go.
-  handle("files:offer", (node, file) => filesAnswer(() => transfers.offer({ node: phoneNode(node), path: text(file) })));
+  handle("files:offer", (node, file) => filesAnswer(() => offerFile(node, file)));
   handle("files:phones", () => phonesView());
   // Tokens and API-equivalent cost (usage.js): the last result at once, or a fresh pass over the transcripts.
   handle("usage:get", () => usage.get());
   // The shortcuts as set now: the menu's hotkey and the voice ones (labels such as "Ctrl + Shift + Space").
-  handle("app:shortcuts", () => {
-    let v = {};
-    try { v = require("./voice/settings").load() || {}; } catch {}
-    const k = a => (a ? keyLabel(a, " + ") : "");
-    return { menu: hotkeyLabel(), dictate: k(v.hotkeys?.dictate), readAloud: k(v.hotkeys?.readAloud), editSelection: k(v.hotkeys?.editSelection),
-      ask: k(v.hotkeys?.ask), commandHold: Boolean(voice) && v.commands?.enabled !== false && v.commands?.trigger === "hold" };
-  });
+  handle("app:shortcuts", shortcutsView);
   // One day's work (day.js); the summary leaves out the sessions the menu hides (skip: "Agent:id" keys).
   const DAY = /^\d{4}-\d{2}-\d{2}$/;
   const dayReport = async date => {
@@ -1870,13 +1903,7 @@ function registerIpc() {
   handle("session:items", async (node, agent, id) => shapeItems(await askSession(node, agent, id, s => host.items(s), "sessions.items", {})));
   // One of those pictures as a data: address, or "" when it is no longer there.
   handle("session:image", async (node, agent, id, key) => shapeImage(await askSession(node, agent, id, s => host.image(s, text(key, 64)), "sessions.image", { key: text(key, 64) })));
-  // Deletes a session (launch.deleteSession): a Claude or Codex transcript goes to the Recycle Bin, an OpenCode
-  // session is deleted by its CLI. The windows hear about it as "data:changed".
-  handle("session:delete", async (agent, id) => {
-    if (!SESSION_ID.test(text(id)) || !isAgent(agent)) throw new Error(t("errors.invalidSession"));
-    await launch.deleteSession(agent, id, f => shell.trashItem(f));
-    return true;
-  });
+  handle("session:delete", (agent, id) => deleteSession(agent, id));
   // Branch and changes of the projects' and sessions' folders (git-status.js); a refresh is answered by "git:changed".
   handle("git:diff", (node, root, file) => {
     const params = { root: text(root), file: text(file) };
@@ -1902,24 +1929,7 @@ function registerIpc() {
     if (!isObj(params)) throw new Error('Invalid Git request');
     return node ? links.call(text(node, 64), 'git.execute', params, { timeout: 130000 }) : gitStatus.execute(params);
   });
-  handle('git:open-file', async (node, root, file) => {
-    if (node) throw new Error('Open a terminal on the owning computer to edit remote files.');
-    await gitStatus.diff({ root, file }); // Validate a known repo and changed path.
-    const target = path.resolve(root, file);
-    const realRoot = await fs.promises.realpath(root), realFile = await fs.promises.realpath(target);
-    const relative = path.relative(realRoot, realFile);
-    if (relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('File is outside the repository');
-    // In the editor chosen in Settings, never through the file's default association (which could execute it).
-    if (prefs.get().editor === 'idea') {
-      const idea = findIdea();
-      if (!idea) throw new Error(t('errors.ideaMissing'));
-      // Its window must show: windowsHide would start a not yet running IDE hidden.
-      await spawnDetached(idea, [realFile], { windowsHide: false });
-      return true;
-    }
-    await shell.openExternal('vscode://file/' + realFile.replaceAll('\\', '/').split('/').map(encodeURIComponent).join('/'));
-    return true;
-  });
+  handle('git:open-file', openChangedFile);
   // force: the user's Refresh - every listed repository, here and on the other computers. Else a page tells what it
   // shows now (shown: [{ node, path }], node "" for this computer; why: "focus" as its window got the focus or the
   // edge menu opened, else "page"): only those are asked about, each on its own computer, and only when their status
@@ -1945,12 +1955,7 @@ function registerIpc() {
     if (errors.length) throw new Error(errors.join('\n'));
     return true;
   });
-  // Brings a running session's own terminal (tab) to the front; pid and folder come from the live registry.
-  handle("terminal:focus", (agent, id) => {
-    if (!SESSION_ID.test(text(id))) throw new Error(t("errors.invalidSession"));
-    notifier?.seen(agent, id);
-    return focusSessionAnywhere({ agent: text(agent), id });
-  });
+  handle("terminal:focus", (agent, id) => focusSessionAsked(agent, id));
   // A path typed into the menu's search: offer a new session there if it is an existing directory.
   handle("fs:is-dir", p => (isDir(p) ? path.resolve(p) : ""));
   handle("voice:open-history", () => { voice?.openHistory(); return Boolean(voice); });
@@ -2018,6 +2023,28 @@ if (!app.requestSingleInstanceLock()) {
     restoring = restoreWorkspace();
     registerIpc();
     meetings.register();
+    // Live Mode (live-mode/index.js): its IPC channels now; its parts (the tools, the hidden audio page, the session
+    // with the service) only when a conversation is first started.
+    liveMode = initLiveMode({
+      handle, send: sendToManager, windowOpen: () => Boolean(managerWin && !managerWin.isDestroyed()),
+      host, served, links, terminals, app: getAppActions, prefs, meetings,
+      remoteLive: () => computers().filter(n => n.status === "online").map(n => [n.id, remote.get(n.id)?.live]),
+      remoteData: node => remote.get(node)?.data || null,
+      settings: require("./voice/settings"), getVoice: () => voice,
+      fetch: (url, init) => network.fetch(url, init), WebSocket: require("ws"),
+      // Whether the network settings send OpenAI through a proxy: WebRTC audio cannot use one, so Live Mode says so.
+      proxied: async () => {
+        if (network.state().mode === "direct") return false;
+        const route = await require("electron").session.defaultSession.resolveProxy("https://api.openai.com/");
+        return !/^DIRECT$/i.test(String(route || "DIRECT").split(";")[0].trim());
+      },
+      BrowserWindow, resolveDevice: require("./voice/recorder").resolveDevice, t,
+      // The computer going to sleep ends a conversation (live-mode/index.js); powerMonitor is usable once the app is ready.
+      powerMonitor: require("electron").powerMonitor,
+      // More for the tool areas (live-mode/tools): the day's report, what the agents load, the voice settings.
+      toolDeps: { day, readAgentSetup, home: os.homedir(), voiceSettings: require("./voice/settings") },
+      log: line => writeLiveModeLog(`${new Date().toISOString()} ${line}`)
+    });
     autopilot.start();
     keepWarm.start();
 
@@ -2076,7 +2103,7 @@ if (!app.requestSingleInstanceLock()) {
         // The dictionary may include the projects' names.
         projectNames: () => [...readRegistry().projects.map(p => p.name), ...voiceContext.terms()],
         general: { set: patch => prefs.set(patch), hotkey: () => ({ current: hotkeyLabel(), candidates: HOTKEYS.map(k => keyLabel(k, " + ")) }), updates: updater, network,
-          autostart, mesh: meshSettings, scratchpads: require("./host/scratchpads").createScratchpads() },
+          autostart, mesh: meshSettings, scratchpads },
         // What a voice command says goes to the command centre.
         commands: {
           orchestrate: s => orchestrator.send(s),
@@ -2102,7 +2129,10 @@ if (!app.requestSingleInstanceLock()) {
     }
     quitting = true;
     // A file under way stops after its piece and leaves no unfinished file behind.
-    const shutdown = Promise.all([(async () => { await voiceStarting; await voice?.dispose(); })(), host.flush(), saveWorkspaceFinal(), transfers.dispose(), served.files.dispose()]);
+    // Live Mode's conversation ends beside the rest (its session with the service is told to close, the microphone is
+    // let go), on its own: a slow or failing end there never holds up voice freeing its hotkeys.
+    const endLiveMode = Promise.resolve().then(() => liveMode?.dispose()).catch(() => {});
+    const shutdown = Promise.all([endLiveMode, (async () => { await voiceStarting; await voice?.dispose(); })(), host.flush(), saveWorkspaceFinal(), transfers.dispose(), served.files.dispose()]);
     const graced = Promise.race([shutdown, new Promise(r => setTimeout(r, QUIT_GRACE_MS))])
       .catch(err => console.error("Voice shutdown failed:", err));
     // A recording being saved has a limit of its own.
@@ -2110,6 +2140,7 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.on("will-quit", () => {
     taskbarMonitor?.dispose();
+    liveMode?.dispose().catch(() => {});
     orchestrator.stop();
     host.stop();
     forwards.dispose();

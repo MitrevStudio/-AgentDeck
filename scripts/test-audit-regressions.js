@@ -33,9 +33,11 @@ test('1 command centre: timeout, exit and exit between text and Enter never subm
   const sendText = load('host/send-text.js', {}, s => s.replace('const ENTER_DELAY_MS = 400', 'const ENTER_DELAY_MS = 1'));
   const { createOrchestrator } = load('orchestrator.js', { './host/send-text': sendText }, s => s.replace('const POLL_MS = 1500', 'const POLL_MS = 1').replace('const READY_WAIT_MS = 45000', 'const READY_WAIT_MS = 5'));
   let tabs, live, written = [], exitOnText = false;
+  // The line a text was left on without its Enter is marked as holding a draft (host/typed.js setDraft).
+  const drafts = [];
   const cwd = path.join(dir, 'orchestrator');
   const centre = createOrchestrator({ userData: dir, norm: s => s, t: s => s,
-    terminals: { getTabs: () => tabs, type: (_id, text) => { written.push(text); if (exitOnText) live = []; } },
+    terminals: { getTabs: () => tabs, type: (_id, text) => { written.push(text); if (exitOnText) live = []; }, setDraft: id => { drafts.push(id); } },
     liveSessions: async () => live, showTab() {}, workspace: { addTab() {} },
     openTerminal: async () => { tabs = [{ id: 'tab', cwd, sessionId: 'session', exited: false, agentOnly: true }]; return 'tab'; } });
   tabs = []; live = [];
@@ -47,6 +49,7 @@ test('1 command centre: timeout, exit and exit between text and Enter never subm
   live = [{ id: 'session', status: 'idle' }]; exitOnText = true;
   await assert.rejects(centre.send('hello'), /stopped/);
   assert.deepEqual(written, ['hello']);
+  assert.deepEqual(drafts, ['tab']);
   written = []; live = [{ id: 'session', status: 'busy' }];
   await assert.rejects(centre.send('hello'));
   assert.deepEqual(written, []);

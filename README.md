@@ -333,6 +333,25 @@ The centre resumes its own conversation on later starts. Its tools coordinate se
 > [!IMPORTANT]
 > Voice commands are actionable requests sent to the command centre. Review work in the visible agent terminals and use each CLI's permission controls.
 
+### Live Mode
+
+**Live Mode** (the wave button in the top bar, or <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>L</kbd>) is one spoken conversation that fills the AgentDeck window. You talk freely, without a key for each sentence, and a voice model works across the application: sessions, projects, terminals, Git, files, paired computers, meetings and settings.
+
+> “What is waiting on me?”
+>
+> “Start Claude in the website project and ask it to add tests for the login form.”
+>
+> “Read me that answer.” · “Show me the Git panel.” · “Push it.”
+
+On the left is the wave of the two voices; on the right the running sessions with their states, what the assistant is doing, and cards it picks for you (an answer, a question with its options, a confirmation, progress, changes). A finished answer or a waiting question is announced at a pause, briefly; the whole text is on a card. When you ask to see something in the normal interface, Live Mode steps aside into a small floating panel (<kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>M</kbd>) and the conversation goes on.
+
+Actions that cannot be undone or that leave the computer (stopping or deleting a session, commit, push, pull, deleting files, forgetting a computer, quitting and the like) ask first, in words the application writes, and run only after you say yes or click the card: a model cannot confirm for itself.
+
+It needs an OpenAI key with access to GPT-Live (Settings → Models) and a microphone, which stays open while the conversation is on. OpenAI's documentation lists $0.05 a minute while active and $0.02 a minute on standby, billed by OpenAI; the backend model that does the work is billed separately.
+
+> [!IMPORTANT]
+> Live Mode sends your voice, the transcripts and what its tools return (project names, session titles, the parts of answers it reads) to OpenAI. Only one short real conversation has been run so far: loudspeakers, Bulgarian, proxies and real agent sessions are untested. What it can do, what leaves the computer and the known gaps: [docs/LIVE-MODE.md](docs/LIVE-MODE.md).
+
 ### Usage, limits and machine resources
 
 The Usage view separates **how many tokens sessions consumed** from **how much a subscription allows**.
@@ -566,10 +585,12 @@ The launcher tries the first available shortcut from `Alt+Backtick`, `Ctrl+Alt+S
 | <kbd>Ctrl</kbd> + <kbd>,</kbd> | Settings |
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>H</kbd> | Voice history |
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>U</kbd> | Usage view |
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>L</kbd> | Live Mode: start or end |
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>M</kbd> | Live Mode: small panel or the whole view |
 | <kbd>F5</kbd> | Rescan |
 | <kbd>F1</kbd> | Keyboard help |
 
-Agent-launch shortcuts require the corresponding CLI. In the search palette, arrows select results, Enter opens, Alt+Enter opens beside the current pane, and Esc closes.
+Agent-launch shortcuts require the corresponding CLI. In Live Mode's whole view <kbd>M</kbd> mutes the microphone and <kbd>Esc</kbd> ends the conversation. In the search palette, arrows select results, Enter opens, Alt+Enter opens beside the current pane, and Esc closes.
 
 ## Settings and customization
 
@@ -637,6 +658,7 @@ Some features intentionally communicate beyond the local app:
 | Read aloud | Selected text goes to the provider chosen for read aloud (Gemini or Soniox) for speech generation |
 | Meetings | After you confirm, the audio in parts goes to the transcription provider, the title and transcript text to the summary provider; screenshots are not sent. An agent that reads a meeting sends what it opens to its own provider |
 | Command centre | Requests and tool results enter its Claude Code conversation |
+| Live Mode | Audio both ways goes to OpenAI over WebRTC while the conversation is on. The transcripts, the tool names, arguments and results (project names, session titles, the parts of answers the assistant reads) go to the backend model at OpenAI. The key stays in the main process; AgentDeck keeps only a log of tool names and timings |
 | Generated day summaries | An activity digest is passed to Claude Code |
 | Updates | The app contacts the release service |
 | Mesh | Paired machines exchange metadata, status and requested terminal/file data |
@@ -803,6 +825,9 @@ flowchart TB
     M <--> R["Remote host core"]
     R --> P["Linux node-pty / Windows DockPty"]
     V --> API["OpenAI / Gemini / Soniox"]
+    IPC --> L["Live Mode + tools"]
+    L --> H
+    L --> API
 ```
 
 | Path | Responsibility |
@@ -815,6 +840,9 @@ flowchart TB
 | `src/voice/` | Recording, transcription, rewrite, delivery, playback, durable history and the model catalog |
 | `src/meetings/` | Meeting recording, compression, transcription and summary, the project's meetings folder and the agents' skill |
 | `src/orchestrator.js` | Claude-based coordination and local MCP tools |
+| `src/live-mode/` | Live Mode in the main process: the session with OpenAI's Live API, the prompts, the watcher of sessions, the hidden audio page and the bridge to the window |
+| `src/live-mode/tools/` | Live Mode's tools by area, the checks of their arguments and the confirmation gate |
+| `src/live-mode-view.js`, `src/live-mode-stage.js` | Live Mode's view: the wave, the sessions strip, the activity, the cards and the compact form |
 | `src/day.js`, `src/day-ui.js` | Activity estimation and work-log summaries |
 | `src/prefs.js`, `src/i18n.js`, `src/theme.css` | Preferences, translations and visual tokens |
 | `native/DockPty.cs` | Windows persistent pseudoconsole bridge |
@@ -891,6 +919,7 @@ On Windows, built-in terminals are designed to outlive the desktop. Reopen Agent
 - Discovery depends on supported CLI storage formats and available metadata.
 - Full-text indexing supports local Claude and Codex transcripts. Remote metadata search does not imply remote transcript full-text search.
 - The command centre currently coordinates local projects and depends on Claude Code.
+- Live Mode needs an OpenAI key with access to GPT-Live. Codex and OpenCode sessions do not report that they wait on you, and a session on another computer gives only its last few messages; the full list is in [docs/LIVE-MODE.md](docs/LIVE-MODE.md).
 - Meetings are recorded on Windows only and for local projects only; there is no live transcript and no import of an existing recording.
 - Daily activity estimates derive from Claude transcripts and are not precise time tracking.
 - Persistence differs by backend. Windows DockPty processes can survive a desktop restart; Linux `node-pty` sessions belong to the host process and end when it stops.

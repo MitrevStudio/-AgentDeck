@@ -213,6 +213,16 @@ function createLaunch({ dataDir, terminals, liveSessions, findTranscript, sessio
       execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded], { windowsHide: true, timeout: 20000 }, err => resolve(err ? err.code ?? 1 : 0));
     });
   }
+  // Stopped, whatever became of the script that did it: it can fail or be cut off after the session has ended.
+  async function sessionGone(entry, code) {
+    let gone = false;
+    for (let i = 0; i < 10 && !gone; i++) {
+      if (i) await new Promise(r => setTimeout(r, 200));
+      try { process.kill(Number(entry.pid), 0); } catch (e) { gone = e.code === "ESRCH"; }
+    }
+    log(`stop script of ${entry.agent} ${entry.id}`, `code ${code}, the session ${gone ? "is gone" : "still runs"}`);
+    return gone;
+  }
   async function takeOverSession(agent, id) {
     checkAgent(agent);
     checkSessionId(id);
@@ -228,7 +238,7 @@ function createLaunch({ dataDir, terminals, liveSessions, findTranscript, sessio
     checkResumable(agent, id, entry.cwd);
     const code = await stopExternalSession(entry);
     if (code === 4) fail("moveHostsAgentDeck");
-    if (code !== 0 && code !== 3) fail("moveStopFailed");
+    if (code !== 0 && code !== 3 && !(await sessionGone(entry, code))) fail("moveStopFailed");
     return entry;
   }
 
@@ -256,7 +266,7 @@ function createLaunch({ dataDir, terminals, liveSessions, findTranscript, sessio
     if (process.platform === "win32") {
       const code = await stopExternalSession(entry, "This session was stopped from AgentDeck");
       if (code === 4) fail("moveHostsAgentDeck");
-      if (code !== 0 && code !== 3) fail("stopFailed");
+      if (code !== 0 && code !== 3 && !(await sessionGone(entry, code))) fail("stopFailed");
       return true;
     }
     if (hostsProcess(entry.pid)) fail("moveHostsAgentDeck");

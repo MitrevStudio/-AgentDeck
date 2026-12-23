@@ -1,0 +1,286 @@
+/* Live Mode (live-mode-view.js, live-mode-stage.js): the whole window for one spoken conversation - the wave and the
+   talk on the left, the sessions and the activity in a fixed strip, the stage of cards beside it. Linked after the
+   page's own stylesheets; colours come from theme.css tokens only. The user's voice is drawn in the accent, the
+   assistant's in the read-aloud colour, here and on the canvas (which reads them from the two .lm-probe elements). */
+
+/* ---------- entry (the sidebar's head) and the full-window switch ---------- */
+.side-head .live-mode-btn { color: var(--accent); }
+.side-head .live-mode-btn:hover { color: var(--accent-strong); background: var(--accent-weak); border-color: transparent; }
+/* The whole view hides the rest of the window; its compact form (below) leaves the window as it is. */
+body.live-mode-open:not(.live-mode-compact) main, body.live-mode-open:not(.live-mode-compact) .status, body.live-mode-open:not(.live-mode-compact) .usage-view { display: none; }
+
+.live-mode {
+  --lm-user: var(--accent); --lm-voice: var(--read);
+  flex: 1; min-height: 0; display: grid; outline: none; background: var(--bg);
+  grid-template-columns: minmax(300px, 34%) 288px minmax(0, 1fr);
+}
+.live-mode .lm-none { margin: 0; padding: 10px 8px; font-size: 12.5px; color: var(--faint); }
+.lm-ico { display: inline-grid; place-items: center; flex: none; }
+
+/* ---------- left: the talk ---------- */
+.lm-talk { min-width: 0; min-height: 0; display: flex; flex-direction: column; align-items: center; padding: 14px 24px 16px; overflow: hidden; }
+.lm-top { align-self: stretch; display: flex; align-items: center; gap: 10px; height: 32px; flex: none; }
+.lm-brand { display: inline-flex; align-items: center; gap: 8px; font: 650 15px var(--display); }
+.lm-brand .i { width: 18px; height: 18px; color: var(--accent); }
+.lm-clock { font: 13px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; padding: 2px 9px; border-radius: var(--r-pill); border: 1px solid var(--line); background: var(--panel); }
+
+.lm-orb { position: relative; flex: 1 1 0; min-height: 150px; max-height: 440px; width: 100%; margin: 4px 0 2px; }
+.lm-orb canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.lm-orb-mark { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: grid; place-items: center; color: var(--lm-voice); opacity: .9; transition: color var(--dur), opacity var(--dur); }
+.lm-orb-mark .i { width: 30px; height: 30px; stroke-width: 1.6; }
+.live-mode[data-state="listening"] .lm-orb-mark { color: var(--lm-user); }
+.live-mode[data-state="muted"] .lm-orb-mark, .live-mode[data-state="standby"] .lm-orb-mark, .live-mode[data-state="off"] .lm-orb-mark { color: var(--muted); }
+.live-mode[data-state="error"] .lm-orb-mark, .live-mode[data-state="unavailable"] .lm-orb-mark { color: var(--danger); }
+.live-mode[data-state="connecting"] .lm-orb-mark .i, .live-mode[data-state="reconnecting"] .lm-orb-mark .i { animation: spin 1.4s linear infinite; }
+.live-mode[data-state="reconnecting"] .lm-state { color: var(--wait); }
+.lm-probe { position: absolute; width: 0; height: 0; visibility: hidden; }
+.lm-probe.user { color: var(--lm-user); }
+.lm-probe.assistant { color: var(--lm-voice); }
+
+.lm-status { flex: none; text-align: center; min-height: 52px; max-width: 100%; }
+.lm-state { font: 650 21px/1.25 var(--display); letter-spacing: -.005em; }
+.live-mode[data-state="error"] .lm-state, .live-mode[data-state="unavailable"] .lm-state { color: var(--danger); }
+.live-mode[data-state="muted"] .lm-state { color: var(--wait); }
+.lm-status .lm-hint { margin-top: 2px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.lm-legend { flex: none; display: flex; gap: 16px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+.lm-key { display: inline-flex; align-items: center; gap: 6px; }
+.lm-key::before { content: ""; width: 14px; height: 3px; border-radius: 2px; background: var(--lm-user); }
+.lm-key.assistant::before { background: var(--lm-voice); }
+
+.lm-controls { flex: none; display: flex; align-items: center; justify-content: center; gap: 10px; margin: 14px 0 12px; }
+.lm-round {
+  display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: 50%;
+  border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text);
+  transition: background var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast);
+}
+.lm-round .i { width: 19px; height: 19px; }
+.lm-round:hover:not(:disabled) { border-color: var(--accent); background: var(--btn-hover); }
+.lm-round.on { color: var(--wait); background: var(--wait-bg); border-color: color-mix(in srgb, var(--wait) 55%, transparent); }
+.lm-end { height: 44px; padding: 0 16px 0 14px; border-radius: var(--r-pill); gap: 8px; }
+.lm-end kbd { margin-left: 2px; color: inherit; background: transparent; border-color: color-mix(in srgb, currentColor 45%, transparent); opacity: .85; }
+.lm-controls > .btn:not(.lm-end) { height: 44px; border-radius: var(--r-pill); }
+
+/* The last lines said: the newest at the bottom, the older ones fading out above. */
+.lm-transcript { flex: 0 1 34%; min-height: 96px; align-self: stretch; display: flex; flex-direction: column; gap: 8px; }
+.lm-lines {
+  flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; gap: 7px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 44px); mask-image: linear-gradient(to bottom, transparent 0, #000 44px);
+}
+.lm-lines > .lm-none { text-align: center; }
+.lm-line { flex: none; display: grid; grid-template-columns: 76px minmax(0, 1fr); column-gap: 10px; font-size: 13.5px; line-height: 1.45; }
+.lm-who { font-size: 11.5px; font-weight: 650; line-height: 19.5px; text-align: right; color: var(--lm-user); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lm-line.assistant .lm-who { color: var(--lm-voice); }
+.lm-text { overflow-wrap: anywhere; white-space: pre-wrap; }
+.lm-line.user .lm-text { color: var(--muted); }
+.lm-line.open .lm-text::after { content: "▍"; margin-left: 2px; color: var(--faint); animation: lm-blink 1.1s steps(2, start) infinite; }
+@keyframes lm-blink { to { visibility: hidden; } }
+.lm-type { flex: none; display: flex; align-items: center; gap: 6px; }
+.lm-type .input { flex: 1; min-width: 0; height: 34px; font-size: 13px; }
+.lm-type-error { flex: none; margin: -2px 0 0; font-size: 12px; color: var(--danger); overflow-wrap: anywhere; }
+
+/* ---------- middle: the strip the app fills ---------- */
+.lm-strip { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
+.lm-sec { min-height: 0; display: flex; flex-direction: column; }
+.lm-sessions { flex: 0 1 auto; max-height: 52%; padding-top: 6px; }
+.lm-activity { flex: 1 1 0; border-top: 1px solid var(--line); }
+.lm-list { flex: 1; min-height: 0; overflow: auto; padding: 0 6px 8px; }
+
+/* A session's row (the strip, and the stage's session lists and progress). */
+.lm-sess {
+  display: flex; align-items: center; gap: 9px; width: 100%; min-height: 40px; padding: 5px 8px; border: 0;
+  border-radius: var(--r-md); background: transparent; color: inherit; text-align: left;
+}
+button.lm-sess:hover { background: var(--panel-2); }
+.lm-sess.on { background: var(--accent-weak); }
+.lm-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ready); }
+.lm-dot.busy { background: var(--working); animation: lm-work 1.6s ease-in-out infinite; }
+.lm-dot.waiting { background: var(--needs); }
+.lm-dot.failed { background: var(--danger); }
+.lm-dot.gone { background: var(--faint); }
+@keyframes lm-work { 50% { opacity: .35; } }
+.lm-sess-name { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.lm-sess-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lm-sess-sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lm-sess-sub:empty { display: none; }
+.lm-sess-state { flex: none; font-size: 11.5px; font-weight: 600; white-space: nowrap; color: var(--ready); }
+.lm-sess-state.busy { color: var(--working); }
+.lm-sess-state.waiting { color: var(--needs); }
+.lm-sess-state.failed { color: var(--danger); }
+.lm-sess-state.gone { color: var(--faint); }
+/* An answer that arrived and was not heard yet: a mark in the assistant's colour, its words for screen readers and the tooltip. */
+.lm-unheard { flex: none; width: 9px; height: 9px; border-radius: 50%; overflow: hidden; color: transparent; font-size: 0; background: var(--lm-voice); box-shadow: 0 0 0 3px var(--read-bg); }
+.lm-sess.unheard .lm-sess-title { color: var(--lm-voice); }
+
+/* What the assistant does: one row per tool call, changed in place as it ends. */
+.lm-act { display: flex; align-items: flex-start; gap: 9px; padding: 6px 8px; border-radius: var(--r-md); font-size: 12.5px; }
+.lm-act > .spinner, .lm-act > .lm-ico { margin-top: 3px; width: 14px; height: 14px; }
+.lm-act > .lm-ico .i { width: 14px; height: 14px; }
+.lm-act.done > .lm-ico { color: var(--busy); }
+.lm-act.failed > .lm-ico { color: var(--danger); }
+.lm-act.needs-confirm { background: var(--attn-bg); }
+.lm-act.needs-confirm > .lm-ico { color: var(--attn); }
+.lm-act-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.lm-act-title { font-weight: 600; overflow-wrap: anywhere; }
+.lm-act.done .lm-act-title { font-weight: 500; color: var(--muted); }
+.lm-act-sub { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
+.lm-act.failed .lm-act-sub { color: var(--danger); }
+.lm-act.needs-confirm .lm-act-sub { color: var(--attn); }
+.lm-act-at { flex: none; font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; line-height: 19px; }
+
+/* ---------- right: the stage ---------- */
+.lm-stage { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding-top: 6px; }
+.lm-cards { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 2px 18px 18px 14px; }
+.lm-cards:empty { display: none; }
+.lm-stage-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; text-align: center; color: var(--muted); }
+.lm-stage-empty h3 { margin: 12px 0 4px; font-size: 15px; color: var(--text); }
+.lm-stage-empty p { margin: 0; max-width: 340px; font-size: 13px; }
+
+.lm-card { flex: none; border-radius: var(--r-lg); border: 1px solid var(--line); background: var(--panel); animation: rise var(--dur-slow) var(--ease-out); }
+.lm-card.pending { border-color: var(--danger-line); box-shadow: 0 0 0 3px var(--danger-bg); }
+.lm-card-head { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 4px 6px 0 14px; }
+.lm-card-head > .lm-ico { width: 20px; height: 20px; border-radius: 6px; background: var(--accent-weak); color: var(--accent); }
+.lm-card-head > .lm-ico .i { width: 13px; height: 13px; }
+.lm-kind { flex: none; font-size: 11px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.lm-card-title { min-width: 0; font-size: 13.5px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lm-dismiss { width: 26px; height: 26px; opacity: 0; }
+.lm-dismiss .i { width: 14px; height: 14px; }
+.lm-card:hover .lm-dismiss, .lm-dismiss:focus-visible { opacity: 1; }
+.lm-card-body { padding: 4px 16px 14px; min-width: 0; }
+.lm-card-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 0 16px 14px; }
+.lm-source { margin: 0 0 6px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.lm-hint { font-size: 12px; color: var(--faint); }
+.lm-card p.lm-hint { margin: 8px 0 0; }
+.lm-prompt { margin: 2px 0 10px; font-size: 15px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.lm-rows { display: flex; flex-direction: column; margin: 0 -8px; }
+.lm-chip { display: inline-flex; align-items: center; max-width: 100%; height: 26px; padding: 0 10px; border-radius: var(--r-pill); border: 1px solid var(--line-2); background: var(--panel-2); font-size: 12px; color: var(--muted); }
+.lm-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lm-chip:hover { color: var(--text); border-color: var(--accent); }
+
+/* answer and summary: Markdown as plain elements */
+.lm-answer-card .lm-card-body { max-height: min(56vh, 520px); overflow: auto; }
+.lm-md { font-size: 13.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.lm-md > :first-child { margin-top: 0; }
+.lm-md > :last-child { margin-bottom: 0; }
+.lm-md p { margin: 0 0 9px; white-space: pre-line; }
+.lm-md h3, .lm-md h4, .lm-md h5 { margin: 14px 0 6px; font-weight: 650; line-height: 1.3; }
+.lm-md h3 { font-size: 16px; }
+.lm-md h4 { font-size: 14.5px; }
+.lm-md h5 { font-size: 13.5px; color: var(--muted); }
+.lm-md ul, .lm-md ol { margin: 0 0 9px; padding-left: 22px; }
+.lm-md li { margin: 2px 0; }
+.lm-md li[data-depth="1"] { margin-left: 18px; }
+.lm-md li[data-depth="2"] { margin-left: 36px; }
+.lm-md li[data-depth="3"] { margin-left: 54px; }
+.lm-md code { font: 12.5px var(--mono); padding: 1px 5px; border-radius: var(--r-xs); background: var(--panel-2); }
+.lm-md pre { margin: 0 0 9px; padding: 10px 12px; border-radius: var(--r-md); border: 1px solid var(--line); background: var(--path-bg); color: var(--path-parent); font: 12.5px/1.5 var(--mono); overflow: auto; white-space: pre; }
+.lm-md blockquote { margin: 0 0 9px; padding: 2px 0 2px 12px; border-left: 3px solid var(--line-2); color: var(--muted); }
+.lm-md hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
+.lm-md-url { color: var(--faint); font-size: 12px; }
+
+/* tables: the table view's, and Markdown's */
+.lm-table-wrap { overflow: auto; margin: 0 0 4px; border: 1px solid var(--line); border-radius: var(--r-md); }
+.lm-table-wrap table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.lm-table-wrap th { text-align: left; font-size: 11.5px; font-weight: 650; color: var(--muted); background: var(--panel-2); white-space: nowrap; }
+.lm-table-wrap th, .lm-table-wrap td { padding: 7px 11px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+.lm-table-wrap tr:last-child td { border-bottom: 0; }
+.lm-row-link { cursor: pointer; }
+.lm-row-link:hover td { background: var(--panel-2); }
+
+/* choice */
+.lm-options { display: flex; flex-direction: column; gap: 6px; }
+.lm-option {
+  display: flex; align-items: center; gap: 11px; width: 100%; min-height: 42px; padding: 7px 12px; text-align: left;
+  border-radius: var(--r-md); border: 1px solid var(--line-2); background: var(--panel-2);
+  transition: background var(--dur-fast), border-color var(--dur-fast);
+}
+.lm-option:hover:not(:disabled) { border-color: var(--accent); background: var(--btn-hover); }
+.lm-option:disabled { opacity: 1; }
+.lm-option.off { opacity: .5; }
+.lm-option.on { border-color: var(--accent); background: var(--accent-weak); }
+.lm-option .lm-ico { color: var(--accent); }
+/* A click on its way to main: the option clicked marked, the others resting; the reason when main said no. */
+.lm-option.busy { border-color: var(--accent); background: var(--accent-weak); }
+.lm-option > .spinner { flex: none; width: 14px; height: 14px; }
+.lm-options[aria-busy="true"] .lm-option:not(.busy) { opacity: .6; }
+.lm-card .btn.busy { opacity: .7; cursor: progress; }
+.lm-card-error { margin: 8px 0 0; padding: 6px 10px; border-radius: var(--r-md); border: 1px solid var(--danger-line); background: var(--danger-bg); color: var(--danger); font-size: 12.5px; overflow-wrap: anywhere; }
+.lm-option-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.lm-option-label { font-weight: 600; overflow-wrap: anywhere; }
+.lm-option-hint { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+
+.lm-asked { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+
+/* confirm */
+.lm-confirm .lm-card-head > .lm-ico { background: var(--danger-bg); color: var(--danger); }
+.lm-result { font-size: 13px; font-weight: 650; color: var(--muted); }
+.lm-result.granted { color: var(--busy); }
+
+/* progress */
+.lm-meter { height: 4px; margin: 0 0 8px; border-radius: 2px; background: var(--panel-2); overflow: hidden; }
+.lm-meter span { display: block; height: 100%; border-radius: 2px; background: var(--accent); transition: width var(--dur-slow) var(--ease-out); }
+.lm-task-progress .lm-sess .btn { height: 26px; padding: 0 8px; font-size: 12px; }
+
+/* diff summary */
+.lm-diff-head { display: flex; align-items: baseline; gap: 10px; margin: 0 0 6px; }
+.lm-diff-head b { font-size: 14.5px; }
+.lm-diff-head .lm-source { margin: 0; }
+.lm-diff-total { display: flex; gap: 12px; margin: 0 0 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.lm-add { color: var(--busy); font-variant-numeric: tabular-nums; }
+.lm-del { color: var(--danger); font-variant-numeric: tabular-nums; }
+.lm-files { display: flex; flex-direction: column; }
+.lm-file { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto auto; column-gap: 10px; padding: 3px 0; font: 12.5px var(--mono); }
+.lm-file-status { color: var(--wait); }
+.lm-file-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lm-file-dir { color: var(--muted); }
+
+/* notice */
+.lm-notice .lm-card-head > .lm-ico { background: var(--accent-weak); color: var(--accent); }
+.lm-notice.warn { border-color: color-mix(in srgb, var(--wait) 45%, transparent); }
+.lm-notice.warn .lm-card-head > .lm-ico { background: var(--wait-bg); color: var(--wait); }
+.lm-notice.success .lm-card-head > .lm-ico { background: var(--busy-bg); color: var(--busy); }
+.lm-notice.error { border-color: var(--danger-line); }
+.lm-notice.error .lm-card-head > .lm-ico { background: var(--danger-bg); color: var(--danger); }
+.lm-notice-text { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+
+/* ---------- the compact form: stepped aside, over the normal interface ---------- */
+/* The same elements made small: the wave, the state, mute, "whole view" and End in one floating bar at the window's
+   lower right, above the status bar and beside the messages (z-index: over the menus and the Files dialog, under the
+   tooltips; a real dialog is the top layer and covers it). Everything else of the view rests, not gone - the cards
+   and the lines are there again when it comes back. */
+.lm-top .icon-btn { flex: none; }
+.live-mode:not(.compact) .lm-expand { display: none; }
+.live-mode.compact {
+  position: fixed; right: 16px; bottom: 40px; z-index: 80; display: block; flex: none; width: auto; max-width: calc(100vw - 32px);
+  border: 1px solid var(--line-2); border-radius: var(--r-pill); background: var(--raised); box-shadow: var(--shadow-float);
+  cursor: pointer; animation: rise var(--dur-slow) var(--ease-out);
+}
+.live-mode.compact:hover { border-color: var(--accent); }
+.live-mode.compact .lm-talk { flex-direction: row; align-items: center; gap: 10px; padding: 6px 8px 6px 6px; overflow: visible; }
+.live-mode.compact .lm-top, .live-mode.compact .lm-legend, .live-mode.compact .lm-transcript, .live-mode.compact .lm-strip,
+.live-mode.compact .lm-stage, .live-mode.compact .lm-hint, .live-mode.compact #lmRetry, .live-mode.compact .lm-end kbd { display: none; }
+.live-mode.compact .lm-orb { flex: none; width: 44px; height: 44px; min-height: 0; margin: 0; }
+.live-mode.compact .lm-orb-mark .i { width: 14px; height: 14px; }
+.live-mode.compact .lm-status { min-height: 0; min-width: 84px; max-width: 200px; text-align: left; }
+.live-mode.compact .lm-state { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.live-mode.compact .lm-controls { gap: 6px; margin: 0; }
+.live-mode.compact .lm-round { width: 34px; height: 34px; }
+.live-mode.compact .lm-round .i { width: 16px; height: 16px; }
+.live-mode.compact .lm-end { height: 34px; padding: 0 13px 0 10px; }
+
+/* ---------- a conversation with a phone: a notice at the same corner, for as long as it is on ---------- */
+.lm-phone {
+  position: fixed; right: 16px; bottom: 40px; z-index: 81; display: flex; align-items: center; gap: 10px; max-width: min(440px, calc(100vw - 32px)); padding: 6px 8px 6px 14px;
+  border: 1px solid var(--line-2); border-radius: var(--r-pill); background: var(--raised); box-shadow: var(--shadow-float); font-size: 13px;
+}
+.lm-phone[hidden] { display: none; }
+.lm-phone .i { flex: none; width: 15px; height: 15px; color: var(--accent); }
+.lm-phone-text { min-width: 0; overflow-wrap: anywhere; }
+.lm-phone .btn { flex: none; height: 28px; padding: 0 12px; }
+
+/* A narrow window: the strip gives way first, then the talk. */
+@media (max-width: 1100px) { .live-mode { grid-template-columns: minmax(280px, 32%) 244px minmax(0, 1fr); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .lm-card, .lm-dot.busy, .lm-line.open .lm-text::after, .live-mode .lm-orb-mark .i, .live-mode.compact { animation: none; }
+  .lm-meter span { transition: none; }
+}

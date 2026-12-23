@@ -141,5 +141,6 @@
   window.manager.onDataChanged(() => { if (st.open) setTimeout(render); });
 
   // Not window.palette: that name is the #palette element's.
-  window.searchPalette = { open, close, isOpen: () => st.open, render: () => st.open && render() };
+  // items, query: what the list shows now, for the interface driven by name (Live Mode, live-mode-view.js).
+  window.searchPalette = { open, close, isOpen: () => st.open, render: () => st.open && render(), items: () => st.items.slice(), query: () => st.q };
 })();

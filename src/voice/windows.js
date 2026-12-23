@@ -10,6 +10,7 @@ const { SAFE_ID, isObj, sleep } = require("../shared/util");
 const { classify } = require("./errors");
 const dictation = require("./dictation-options");
 const { builtIn } = require("./rewrite");
+const liveProtocol = require("../live-mode/protocol");
 const { t } = require("../i18n");
 
 const UI = path.join(__dirname, "ui");
@@ -30,6 +31,66 @@ const LENGTH_PRESETS = [1, 2, 3, 5, 10, 15, 20, 30, 45, 60];
 const voiceStyle = name => [VOICE_STYLES[name] || []].flat().map(id => t(`voice.catalog.style.${id}`)).join(", ");
 // A prebuilt voice is a name; a cloned one of Soniox's is an id.
 const VOICE_RE = /^[A-Za-z0-9_-]*$/;
+
+// ---------- Live Mode ----------
+// The backend models OpenAI's pages name for the Live API; they disagree, so the tab also takes a typed id. They are
+// not in catalog.js: that describes what a request to a model may carry and feeds the Models tab's tasks, and none of
+// it is known of these - Live Mode sends the id as it is.
+const LIVE_BACKENDS = Object.freeze(["gpt-6-luna", "gpt-6-sol", "gpt-5.6-luna", "gpt-5.6-terra"]);
+// The key of the manager window that starts and ends it (workspace-ui.js); fixed, shown read-only. Written once, in
+// shared/live-mode-keys.js, for this tab and the window's list of shortcuts.
+const LIVE_SHORTCUT = require("../shared/live-mode-keys").LIVE_MODE_KEYS.toggle;
+// What the tab may change; the other settings of Live Mode are the file's.
+const LIVE_TEXT = ["voice", "backendModel"], LIVE_NUMBERS = ["idleTimeoutS", "vadThreshold", "maxMinutes", "standbyEndMinutes"];
+const liveLanguages = () => LANGUAGES.filter(([code]) => code !== "auto");
+
+// A patch from the Live Mode tab -> { patch } or { error }. A value normalizeSettings() would change (out of range,
+// not an id) is refused here, so the page is told instead of finding another value saved.
+function validateLiveMode(p) {
+  if (!isObj(p)) return { error: t("errors.invalidData") };
+  const fail = key => ({ error: t(key === "backendModel" ? "voice.settings.err.model" : "voice.settings.err.value") });
+  const kept = (key, value) => liveProtocol.normalizeSettings({ [key]: value })[key] === value;
+  const patch = {};
+  for (const key of LIVE_TEXT) {
+    if (!Object.hasOwn(p, key)) continue;
+    const value = typeof p[key] === "string" ? p[key].trim() : "";
+    if (!value || !kept(key, value)) return fail(key);
+    patch[key] = value;
+  }
+  for (const key of LIVE_NUMBERS) {
+    if (!Object.hasOwn(p, key)) continue;
+    if (typeof p[key] !== "number" || !kept(key, p[key])) return fail(key);
+    patch[key] = p[key];
+  }
+  if (Object.hasOwn(p, "language")) {
+    if (p.language !== "" && !liveLanguages().some(([code]) => code === p.language)) return fail("language");
+    patch.language = p.language;
+  }
+  return { patch };
+}
+// What the Live Mode tab shows (settings: voice/settings.js). The page learns whether an OpenAI key is saved, never
+// the key.
+function liveModeState(settings) {
+  const s = settings.getLiveMode();
+  return {
+    settings: Object.fromEntries([...LIVE_TEXT, ...LIVE_NUMBERS, "languageCode", "activeUsdPerMinute", "standbyUsdPerMinute"].map(k => [k, s[k]])),
+    defaults: Object.fromEntries([...LIVE_TEXT, ...LIVE_NUMBERS].map(k => [k, liveProtocol.DEFAULTS[k]])),
+    voices: [...liveProtocol.VOICES], backends: [...LIVE_BACKENDS], languages: liveLanguages(),
+    idle: { min: liveProtocol.LIMITS.idleMin, max: liveProtocol.LIMITS.idleMax },
+    hasKey: settings.hasApiKey("OpenAI"), shortcut: LIVE_SHORTCUT
+  };
+}
+// A patch of the tab, or of Live Mode's own tools (app-actions.js settings.setLiveMode), checked and saved: in effect
+// from the next conversation. -> { ok: true, ...liveModeState, warning } | { ok: false, error }.
+async function saveLiveMode(settings, patch) {
+  const checked = validateLiveMode(patch);
+  if (checked.error) return { ok: false, error: checked.error };
+  // In effect at once; a file that could not be written is reported, not rolled back.
+  const unsaved = await settings.setLiveMode(checked.patch).then(() => null, e => e);
+  return { ok: true, ...liveModeState(settings), warning: unsaved ? t("voice.settings.err.notWritten", { error: unsaved.message }) : "" };
+}
+// Start with Windows (../autostart.js): true/false switches it, anything else asks; answers { supported, enabled }.
+const autostartAnswer = (a, on) => (!a ? { supported: false, enabled: false } : typeof on === "boolean" ? a.set(on) : a.state());
 
 // ---------- hotkeys ----------
 const MOD_NAMES = { control: "Control", ctrl: "Control", commandorcontrol: "Control", cmdorctrl: "Control",
@@ -196,9 +257,31 @@ function createVoiceWindows({ settings, store, queue, listDevices, onReread, onS
     const win = settingsWin;
     setTimeout(() => { if (alive(win) && !win.isVisible()) win.show(); }, 2500);
     settingsWin.on("closed", () => { settingsWin = null; onHotkeyCapture?.(false); });
+    // A page (re)loaded reads the saved settings: no unsaved edit, nothing stale in it.
+    pageDirty = false; staleHotkeys = {};
+    settingsWin.webContents.on("did-start-loading", () => { pageDirty = false; });
+    settingsWin.webContents.on("did-finish-load", () => { staleHotkeys = {}; });
     return settingsWin;
   }
   const settingsOwner = () => settingsWin;
+  // What main knows of the open Settings page for a shortcut set by voice (setShortcut): whether it has unsaved edits
+  // (it says so as they come and go), and the shortcuts it may still show with their old value until it took the new
+  // one - name -> { from: [old values], to } - so that its Save cannot put an old one back.
+  let pageDirty = false, staleHotkeys = {}, hotkeySeq = 0;
+  const hotkeyTaken = new Map();
+  handle("voice:settings:dirty", settingsOwner, on => { pageDirty = on === true; return true; });
+  handle("voice:settings:hotkey-applied", settingsOwner, id => { hotkeyTaken.get(id)?.(); return true; });
+  // The new value pushed into the open page, which writes it into the field and into what it holds as saved. -> true
+  // once it said it did, false if it did not in time (an older page, or a page that hangs).
+  function pushHotkey(name, value) {
+    const id = ++hotkeySeq;
+    return new Promise(resolve => {
+      const done = took => { clearTimeout(timer); hotkeyTaken.delete(id); resolve(took); };
+      const timer = setTimeout(() => done(false), HOTKEY_PUSH_MS);
+      hotkeyTaken.set(id, () => done(true));
+      try { settingsWin.webContents.send("voice:settings:hotkey", { id, name, value }); } catch { done(false); }
+    });
+  }
 
   async function devices() {
     if (typeof listDevices !== "function") return [];
@@ -255,11 +338,7 @@ function createVoiceWindows({ settings, store, queue, listDevices, onReread, onS
   handle("prefs:set", settingsOwner, patch => general?.set(isObj(patch) ? patch : {}));
   handle("app:edge-hotkey", settingsOwner, () => general?.hotkey() ?? null);
   // Start with Windows: true/false switches it, anything else asks; answers {supported, enabled} (../autostart.js).
-  handle("app:autostart", settingsOwner, on => {
-    const a = general?.autostart;
-    if (!a) return { supported: false, enabled: false };
-    return typeof on === "boolean" ? a.set(on) : a.state();
-  });
+  handle("app:autostart", settingsOwner, on => autostartAnswer(general?.autostart, on));
 
   // Updates: the state, pushed again whenever it changes; the actions take no arguments.
   const updates = general?.updates;
@@ -314,7 +393,18 @@ function createVoiceWindows({ settings, store, queue, listDevices, onReread, onS
   handle("voice:commands:get", settingsOwner, () => commandSettings?.get() ?? null);
   handle("voice:commands:set", settingsOwner, patch => commandSettings?.set(patch) ?? { ok: false });
 
+  // Live Mode tab: applied at once, like Commands; in effect from the next conversation. The page learns whether an
+  // OpenAI key is saved, never the key.
+  handle("voice:livemode:get", settingsOwner, () => (typeof settings.getLiveMode === "function" ? liveModeState(settings) : null));
+  handle("voice:livemode:set", settingsOwner, patch => saveLiveMode(settings, patch));
+
   handle("voice:settings:save", settingsOwner, async payload => {
+    // A shortcut set by voice that this page has not taken yet: its old value in the form is not the user's choice.
+    if (isObj(payload) && isObj(payload.hotkeys)) {
+      const hk = { ...payload.hotkeys };
+      for (const [name, s] of Object.entries(staleHotkeys)) if (typeof hk[name] === "string" && s.from.includes(hk[name].trim())) hk[name] = s.to;
+      payload = { ...payload, hotkeys: hk };
+    }
     const inUse = { hotkeys: settings.load().hotkeys, edge: general?.hotkey?.()?.current };
     const { patch, keys, errors } = validateSettings(payload, settings.PROVIDERS, inUse);
     if (Object.keys(errors).length) return { ok: false, errors };
@@ -324,6 +414,11 @@ function createVoiceWindows({ settings, store, queue, listDevices, onReread, onS
         return { ok: false, errors: { [`apiKey.${provider}`]: t("voice.settings.err.keyNotSaved", { error: e.message }) } };
       }
     }
+    const { next, warnings } = await applySettings(patch);
+    return { ok: true, settings: next, hasKey: keyState(), warnings };
+  });
+  // A checked patch saved and told to whoever follows the settings -> { next: the settings now, warnings }.
+  async function applySettings(patch) {
     // In effect at once; a file that could not be written is reported, not rolled back.
     let unsaved = null;
     const next = await settings.save(patch).catch(e => { unsaved = e; return settings.load(); });
@@ -336,8 +431,30 @@ function createVoiceWindows({ settings, store, queue, listDevices, onReread, onS
       }
     } catch (e) { warnings.form = String(e?.message || e); }
     if (unsaved) warnings.form = t("voice.settings.err.notWritten", { error: unsaved.message });
-    return { ok: true, settings: next, hasKey: keyState(), warnings };
-  });
+    return { next, warnings };
+  }
+  // One shortcut set from outside the page (Live Mode's set_shortcut): the page's own check of the three it may set
+  // (validateHotkeys, with the others as they are saved) and its own save. -> { ok: true, value, warning } - warning:
+  // saved, but the system did not give the combination (another program holds it) - or { ok: false, error }.
+  async function setShortcut(name, keys) {
+    if (!SETTABLE_HOTKEYS.includes(name)) return { ok: false, error: t("errors.invalidData") };
+    const saved = settings.load().hotkeys;
+    const { hotkeys, errors } = validateHotkeys({ ...Object.fromEntries(SETTABLE_HOTKEYS.map(k => [k, saved[k]])), [name]: keys }, { hotkeys: saved, edge: general?.hotkey?.()?.current });
+    const error = errors[`hotkeys.${name}`] || Object.values(errors)[0];
+    if (error || !hotkeys?.[name]) return { ok: false, error: error || t("errors.invalidData") };
+    const { warnings } = await applySettings({ hotkeys });
+    // An open Settings page still shows the old combination, and its Save would put it back. It is not reloaded (that
+    // would throw away its unsaved edits, typed API keys among them): it is given the new value, which it writes into
+    // the field and into what it holds as saved. Until it has, its Save cannot put the old one back (the save above).
+    // A page that does not take it in time is drawn anew - only when it has no unsaved edits.
+    if (alive(settingsWin)) {
+      staleHotkeys[name] = { from: [...(staleHotkeys[name]?.from || []), saved[name]].filter(v => typeof v === "string" && v !== hotkeys[name]), to: hotkeys[name] };
+      if (await pushHotkey(name, hotkeys[name])) delete staleHotkeys[name];
+      else if (alive(settingsWin) && !pageDirty) { onHotkeyCapture?.(false); settingsWin.webContents.reload(); }
+    }
+    return { ok: true, value: hotkeys[name], warning: warnings[`hotkeys.${name}`] || warnings.form || "" };
+  }
+  current = { setShortcut };
 
   // A new UI language: both pages are rebuilt. A new theme: only the window colour behind them changes.
   function onPrefsChanged(keys) {
@@ -350,14 +467,53 @@ function createVoiceWindows({ settings, store, queue, listDevices, onReread, onS
     }
   }
 
-  return { openHistory, openSettings, onPrefsChanged };
+  return { openHistory, openSettings, onPrefsChanged, setShortcut };
 }
+// The windows of this process once they are made (the voice controller makes them): what a caller without them at
+// hand reaches (main.js, for Live Mode's tools).
+let current = null;
+const SETTABLE_HOTKEYS = ["dictate", "readAloud", "meetingScreenshot"];
+const HOTKEY_PUSH_MS = 1500; // how long the open Settings page has to take a shortcut set by voice
+const setShortcut = (name, keys) => (current ? current.setShortcut(name, keys) : { ok: false, error: t("errors.invalidData") });
 
 // The built-in rewriting instructions for the page's dictation language and prompt language (whatever else it sent).
 const builtInFor = p => builtIn({
   language: typeof p?.language === "string" ? p.language.trim() : undefined,
   promptLanguage: typeof p?.promptLanguage === "string" ? p.promptLanguage : undefined
 });
+
+// The combinations the page may set: dictation and reading aloud (both, never the same one) and, when it is sent, a
+// meeting's screenshot key. given: { dictate, readAloud, meetingScreenshot? }; inUse as validateSettings takes it.
+// -> { hotkeys: what to save (absent when dictation's or reading's is wrong), errors: { "hotkeys.<name>": words } }.
+function validateHotkeys(given, inUse = {}) {
+  const errors = {};
+  let hotkeys;
+  const dictate = normalizeAccelerator(given?.dictate), readAloud = normalizeAccelerator(given?.readAloud);
+  if (dictate.error) errors["hotkeys.dictate"] = dictate.error;
+  if (readAloud.error) errors["hotkeys.readAloud"] = readAloud.error;
+  if (!dictate.error && !readAloud.error) {
+    if (dictate.value === readAloud.value) errors["hotkeys.readAloud"] = t("voice.settings.err.sameHotkeys");
+    else hotkeys = { dictate: dictate.value, readAloud: readAloud.value };
+  }
+
+  // A meeting's screenshot key, which the recorder holds while it records (meetings/capture/shortcut.js).
+  if (given?.meetingScreenshot !== undefined) {
+    const shot = normalizeAccelerator(given.meetingScreenshot);
+    if (shot.error) errors["hotkeys.meetingScreenshot"] = shot.error;
+    else {
+      const taken = [
+        ["voice.settings.hotkey.dictate", dictate.value],
+        ["voice.settings.hotkey.readAloud", readAloud.value],
+        ["voice.task.edit", normalizeAccelerator(inUse.hotkeys?.editSelection).value],
+        ["voice.task.ask", normalizeAccelerator(inUse.hotkeys?.ask).value],
+        ["settings.general.hotkey", normalizeAccelerator(inUse.edge).value]
+      ].find(([, value]) => value === shot.value);
+      if (taken) errors["hotkeys.meetingScreenshot"] = t("voice.settings.err.hotkeyUsed", { name: t(taken[0]) });
+      else hotkeys = { ...hotkeys, meetingScreenshot: shot.value };
+    }
+  }
+  return { hotkeys, errors };
+}
 
 // Everything the Settings page sends is checked here; the page is not trusted to have offered only valid choices.
 // inUse: { hotkeys: the saved ones, edge: the edge menu's as shown } - the screenshot key may be none of them.
@@ -408,30 +564,9 @@ function validateSettings(p, providers, inUse = {}) {
     else patch.readAloudVoices = Object.fromEntries(given);
   }
 
-  const dictate = normalizeAccelerator(p.hotkeys?.dictate), readAloud = normalizeAccelerator(p.hotkeys?.readAloud);
-  if (dictate.error) errors["hotkeys.dictate"] = dictate.error;
-  if (readAloud.error) errors["hotkeys.readAloud"] = readAloud.error;
-  if (!dictate.error && !readAloud.error) {
-    if (dictate.value === readAloud.value) errors["hotkeys.readAloud"] = t("voice.settings.err.sameHotkeys");
-    else patch.hotkeys = { dictate: dictate.value, readAloud: readAloud.value };
-  }
-
-  // A meeting's screenshot key, which the recorder holds while it records (meetings/capture/shortcut.js).
-  if (p.hotkeys?.meetingScreenshot !== undefined) {
-    const shot = normalizeAccelerator(p.hotkeys.meetingScreenshot);
-    if (shot.error) errors["hotkeys.meetingScreenshot"] = shot.error;
-    else {
-      const taken = [
-        ["voice.settings.hotkey.dictate", dictate.value],
-        ["voice.settings.hotkey.readAloud", readAloud.value],
-        ["voice.task.edit", normalizeAccelerator(inUse.hotkeys?.editSelection).value],
-        ["voice.task.ask", normalizeAccelerator(inUse.hotkeys?.ask).value],
-        ["settings.general.hotkey", normalizeAccelerator(inUse.edge).value]
-      ].find(([, value]) => value === shot.value);
-      if (taken) errors["hotkeys.meetingScreenshot"] = t("voice.settings.err.hotkeyUsed", { name: t(taken[0]) });
-      else patch.hotkeys = { ...patch.hotkeys, meetingScreenshot: shot.value };
-    }
-  }
+  const keysOf = validateHotkeys(p.hotkeys, inUse);
+  Object.assign(errors, keysOf.errors);
+  if (keysOf.hotkeys) patch.hotkeys = keysOf.hotkeys;
 
   // Dictation mode, prompt language, key behaviour and dictionary (dictation-options.js).
   const dict = dictation.validate(p);
@@ -456,4 +591,5 @@ function validateSettings(p, providers, inUse = {}) {
   return { patch, keys, errors };
 }
 
-module.exports = { createVoiceWindows, normalizeAccelerator, validateSettings };
+module.exports = { createVoiceWindows, normalizeAccelerator, validateSettings, validateHotkeys, validateLiveMode,
+  liveModeState, saveLiveMode, autostartAnswer, setShortcut };

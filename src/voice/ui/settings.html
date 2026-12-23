@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="settings-dictation.css">
 <link rel="stylesheet" href="settings-models.css">
 <link rel="stylesheet" href="settings-commands.css">
+<link rel="stylesheet" href="settings-live-mode.css">
 <script src="../../i18n.js"></script>
 </head>
 <body>
@@ -34,6 +35,7 @@
       <button type="button" role="tab" id="tabReadAloud" data-value="readaloud" aria-controls="readaloud"><span data-icon="speaker"></span><span data-i18n="voice.settings.readAloud"></span></button>
       <button type="button" role="tab" id="tabMeetings" data-value="meetings" aria-controls="meetings"><span data-icon="meeting"></span><span data-i18n="settings.meetings"></span></button>
       <button type="button" role="tab" id="tabCommands" data-value="commands" aria-controls="commands"><span data-icon="bolt"></span><span data-i18n="settings.commands"></span></button>
+      <button type="button" role="tab" id="tabLiveMode" data-value="liveMode" aria-controls="liveMode"><span data-icon="pulse"></span><span data-i18n="liveMode.title"></span></button>
     </div>
   </nav>
 
@@ -441,6 +443,9 @@
     <!-- Voice commands: applied at once; built by settings-commands.js. -->
     <div class="vs-pane" id="commands" role="tabpanel" aria-labelledby="tabCommands"></div>
 
+    <!-- Live Mode: the voice conversation's settings, applied at once; built by settings-live-mode.js. -->
+    <div class="vs-pane" id="liveMode" role="tabpanel" aria-labelledby="tabLiveMode"></div>
+
     <!-- Computers: the other AgentDecks (the mesh); applied at once, built by settings-nodes.js. -->
     <div class="vs-pane" id="nodes" role="tabpanel" aria-labelledby="tabNodes"></div>
 
@@ -522,10 +527,12 @@
   <footer class="vs-foot">
     <div class="vs-note" data-for="general" data-i18n="settings.general.applied"></div>
     <div class="vs-note" data-for="commands" data-i18n="settings.general.applied"></div>
+    <div class="vs-note" data-for="liveMode" data-i18n="liveMode.settings.applied"></div>
     <div class="vs-err vs-form-err" data-for="voice" data-err="form"></div>
     <div class="vs-err vs-form-err" data-for="network" data-err="net.form"></div>
     <button type="button" class="btn" id="close" data-for="general" data-i18n="common.close"></button>
     <button type="button" class="btn" id="cmdClose" data-for="commands" data-i18n="common.close"></button>
+    <button type="button" class="btn" id="liveClose" data-for="liveMode" data-i18n="common.close"></button>
     <button type="button" class="btn" id="nodesClose" data-for="nodes" data-i18n="common.close"></button>
     <button type="button" class="btn" id="cancel" data-for="voice" data-i18n="common.cancel"></button>
     <button type="submit" class="btn primary" id="save" data-for="voice" data-i18n="voice.settings.save"></button>
@@ -538,6 +545,7 @@
 <script src="settings-models.js"></script>
 <script src="settings-dictation.js"></script>
 <script src="settings-commands.js"></script>
+<script src="settings-live-mode.js"></script>
 <!-- The QR code of "Add phone" (settings-nodes.js): a small encoder without dependencies, drawn here, nothing fetched. -->
 <script src="../../../node_modules/qrcode-generator/dist/qrcode.js"></script>
 <script src="settings-nodes.js"></script>

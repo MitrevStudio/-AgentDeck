@@ -13,7 +13,8 @@
 // not know may only pair, as an unknown certificate may.
 //
 // Events: "nodes" (the list changed: status, name, address), "self" (this node's settings changed), "discovered",
-// "event" ({ node, name, data }), "binary" ({ node, data }: a frame, frames.js), "link" ({ node, up: true | false }).
+// "event" ({ node, name, data }), "binary" ({ node, data }: a frame, frames.js), "link" ({ node, up: true | false }),
+// "forgetting" ({ node }: its pairing ends now; its link, if any, still carries).
 const { EventEmitter } = require("node:events");
 const { loadIdentity } = require("./identity");
 const { createPeers, ID } = require("./peers");
@@ -589,6 +590,8 @@ function createLinks({ dir, defaultName, kind, version, api, log = () => {}, dis
 
   // tell: the other side hears of it (and forgets this node) before the link closes.
   function forget(id, { tell = true } = {}) {
+    // Said first, while its link still carries: whoever has something with it ends that properly (live-mode/remote.js).
+    out.emit("forgetting", { node: id });
     incompatible.delete(id);
     const l = links.get(id);
     links.delete(id);

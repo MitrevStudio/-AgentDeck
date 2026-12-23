@@ -445,6 +445,7 @@ function getWorkspaceKey(e, inTerm = false) {
     if (e.code === "KeyR") return ["resume-latest", {}];
     if (e.code === "KeyH") return ["window", { button: "voiceHistory" }];
     if (e.code === "KeyU") return ["window", { button: "usage" }];
+    if (e.code === "KeyL") return ["window", { button: "liveModeBtn" }];
   }
   if (e.ctrlKey && !e.altKey && e.key === "Tab") return ["next-tab", { back: e.shiftKey }];
   if (e.ctrlKey && !e.altKey && !e.shiftKey) {
@@ -457,7 +458,7 @@ function getWorkspaceKey(e, inTerm = false) {
 function runWorkspaceKey([cmd, args]) {
   if (cmd === "font") return stepTermFont(args.step);
   if (cmd === "keys") return window.shortcutsHelp.toggle();
-  // Settings, History and Usage: as their sidebar buttons do (Usage opens and closes).
+  // Settings, History, Usage and Live Mode: as their sidebar buttons do (Usage and Live Mode open and close).
   if (cmd === "window") return $(args.button).click();
   const tab = getShownTab();
   focusAfterRender = true;

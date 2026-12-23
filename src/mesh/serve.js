@@ -23,6 +23,10 @@
 // stream frame is taken only for a stream its sender opened. A stream that ends here by itself, not cleanly, is said
 // to the peer as "port.closed" { stream }; a link that drops takes the peer's streams with it.
 //
+// A conversation by voice from a phone (docs/LIVE-MODE.md 8.7): "voice.*" goes to the service the desktop hands in
+// (voice(): live-mode/remote.js, or null while there is none), which sends its own "voice" events and looks at the
+// links itself. The headless host has none.
+//
 // createServed({ host, env }) -> { api, attach(links) }: api(method, params, peer) answers a peer's request;
 // attach(links) hooks the host's events to the links once they exist. A file here is offered to a phone with
 // offers.make(phone, { path }) (host/file-offers.js); the phone answers with "files.answer".
@@ -40,6 +44,8 @@ const { getProject, addProject } = require("../host/registry");
 const { createFiles } = require("../host/files");
 const { createFileOffers } = require("../host/file-offers");
 const { readAgentSetup } = require("../host/agent-setup");
+const VOICE_METHODS = ["voice.start", "voice.offer", "voice.peer", "voice.mute", "voice.text", "voice.action", "voice.stop", "voice.resume",
+  "voice.watch", "voice.watched", "voice.unwatch"];
 // The most of one message a peer may ask sessions.preview for. A preview is six messages: at this bound it is at
 // most about 100 000 characters (a few hundred kilobytes for text that is not Latin) - still quick over a mobile
 // link, which carries it through the relay in 32 KB pieces - and all but the longest answers fit whole.
@@ -70,7 +76,7 @@ const dim = v => {
 // host: host/index.js (equipTerminals: terminals, launch, viewers, tabs(), liveSessions()); env(): the environment
 // for a terminal opened for a peer (a promise; with the proxy, on a desktop); info(): what host.info adds (the node's
 // own description comes from the links); liveMs: how often the live status is looked at for the peers.
-function createServed({ host, env = async () => terminalEnv(process.env), info = () => ({}), liveMs = LIVE_MS, trash = null, offerTimes = {} }) {
+function createServed({ host, env = async () => terminalEnv(process.env), info = () => ({}), liveMs = LIVE_MS, trash = null, offerTimes = {}, voice = () => null }) {
   const { terminals, launch, sendText, sessions, git, setup, viewers } = host;
   const path = require("node:path");
   const fs = require("node:fs");
@@ -146,7 +152,9 @@ function createServed({ host, env = async () => terminalEnv(process.env), info =
     // deleted goes to the system's bin, 0 - for good.
     // projects: 1 - it takes a folder of its own as a project from a peer (projects.add).
     // agentSetup: 1 - it says what each agent loads in a folder of its own (agentSetup.get, docs/AGENT-SETUP.md).
-    "host.info": () => ({ ...(links?.self() || {}), code: undefined, platform: process.platform, home: host.home, agents: sessions.get()?.agents || [], terminals: 2, ports: 1, projects: 1, files: 1, agentSetup: 1, trash: files.hasTrash ? 1 : 0, ...info() }),
+    // voice: 1 - it can be talked with from a phone (voice.*); not there where it cannot. voiceWatch: 1 - and a quiet
+    // conversation can rest until a session answers (voice.watch, the event "voice-watch").
+    "host.info": () => ({ ...(links?.self() || {}), code: undefined, platform: process.platform, home: host.home, agents: sessions.get()?.agents || [], terminals: 2, ports: 1, projects: 1, files: 1, agentSetup: 1, trash: files.hasTrash ? 1 : 0, ...(voice() ? { voice: 1, voiceWatch: 1 } : {}), ...info() }),
     // {path}: a folder of this computer listed as a project here, so a peer has somewhere to work on a computer that
     // lists nothing yet. The path is the peer's own typing (it sees none of the folders here): project-folder.js takes
     // it only when it is a whole path to a folder that exists (folderNotAbsolute, folderMissing, notFolder). Nothing
@@ -318,6 +326,11 @@ function createServed({ host, env = async () => terminalEnv(process.env), info =
     "setup.sshKey.generate": () => setup.generateKey(),
     "setup.knownHosts.add": p => setup.addKnownHost(str(p?.host, 253)),
     "setup.gitIdentity.set": p => setup.setGitIdentity({ name: p?.name, email: p?.email })
+  };
+  for (const method of VOICE_METHODS) METHODS[method] = (params, peer) => {
+    const service = voice();
+    if (!service) throw new HostError("voiceUnavailable", "Live Mode is not available on that computer.");
+    return service.call(method, params, peer);
   };
   function api(method, params, peer) {
     if (!Object.hasOwn(METHODS, method)) throw new HostError("unknownMethod");

@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- Scripts of the application only. The peer connection is not a matter of connect-src (WebRTC has a directive of
+     its own, which does not fall back to default-src), and the remote sound is given to the audio element as an
+     object (srcObject), not as a URL, so no media-src is needed either. Nothing here fetches anything. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'">
+<title>Live Mode audio</title>
+</head>
+<body>
+<audio id="out" autoplay></audio>
+<script src="page.js"></script>
+</body>
+</html>

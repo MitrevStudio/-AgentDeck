@@ -30,6 +30,15 @@ main.setup-open {
 .side-head .icon-btn { width: 28px; height: 28px; }
 .side-head .icon-btn .i { width: 16px; height: 16px; }
 .side-head .icon-btn.on { color: var(--accent); background: var(--accent-weak); }
+/* The sidebar can be dragged down to 200px (MIN_PROJECTS_PX in renderer.js), where the logo and six icons at their
+   usual sizes (213px of content) no longer fit: below that the row closes up - a smaller logo, less space after it,
+   24px icons side by side - so the last one stays in reach. Wider, nothing changes. */
+.side-head { container-type: inline-size; }
+@container (width < 213px) {
+  .side-head .logo { width: 26px; height: 26px; margin-right: -5px; border-radius: 7px; font-size: 14px; }
+  .side-head .side-tools { gap: 0; }
+  .side-head .icon-btn { width: 24px; height: 24px; }
+}
 .side-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .side-sec { min-height: 0; display: flex; flex-direction: column; }
 /* The agents take what they need, up to half the sidebar, the terminals up to 30% (styles below) - or the height dragged

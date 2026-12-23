@@ -306,4 +306,117 @@ function preview(session, { openCodeDb, textMax = TEXT_MAX } = {}) {
   return job;
 }
 
-module.exports = { preview, NOISE_PROMPT, contentText, _test: { claudeMessage, codexMessage, linesFromEnd, readHead, count, claude, codex, cache } };
+// ---------- the last turn, whole ----------
+// Everything the agent said since the last prompt the user typed, not the preview's few messages: for a reader that
+// wants the whole answer (live-mode/answers.js). session: as for preview(); max: characters of text kept, the newest
+// when there is more (cut: true). Resolves to null when there is nothing to read, else
+//   { agent, id, at (of the last text), prompt (that prompt), parts ([text], oldest first), cut,
+//     more (the prompt was not reached: the turn is longer than what is read from a transcript's end),
+//     pending ([{ id, name, input }]: Claude Code only - the tool calls at the transcript's end that have no result
+//     yet; while the session waits on the user, the question or the call it asks a permission for is among them) }.
+// Nothing is kept: it is asked for on a user's action, not on a timer.
+const TURN_MAX = 60000;
+const INPUT_TEXT_MAX = 2000;
+// A tool call's input with its long texts cut (a file written whole is not what a reader of the question wants).
+function clipInput(v, depth = 0) {
+  if (typeof v === "string") return v.length > INPUT_TEXT_MAX ? `${v.slice(0, INPUT_TEXT_MAX)}…` : v;
+  if (!v || typeof v !== "object" || depth > 5) return typeof v === "object" ? null : v;
+  if (Array.isArray(v)) return v.slice(0, 20).map(x => clipInput(x, depth + 1));
+  return Object.fromEntries(Object.entries(v).slice(0, 40).map(([k, x]) => [k, clipInput(x, depth + 1)]));
+}
+function turnParts(max) {
+  const t = { at: 0, prompt: "", parts: [], cut: false, more: true, pending: [], size: 0 };
+  // Walked from the end: each text goes in front of the newer ones.
+  t.add = (text, at) => {
+    t.at ||= at;
+    const room = max - t.size;
+    if (room <= 0) { t.cut = true; return; }
+    if (text.length > room) { text = text.slice(-room); t.cut = true; }
+    t.parts.unshift(text);
+    t.size += text.length;
+  };
+  return t;
+}
+async function claudeTurn(lines, t) {
+  // The transcript's end is looked at for calls still open: every line is parsed until the newest text, the prompt,
+  // or a result older than a call (parallel calls: some answered, one still asking) - from there on, as tail() does,
+  // only the lines that may hold text.
+  const results = new Set();
+  let open = true, sawCall = false;
+  for await (const line of lines) {
+    const head = line.toString("latin1", 0, LINE_HEAD);
+    if (head.includes('"isSidechain":true') || (!open && !claudeKind(head))) continue;
+    const x = parse(line.toString("utf8"));
+    if (!x || x.isSidechain || x.isMeta) continue;
+    const blocks = Array.isArray(x.message?.content) ? x.message.content : [];
+    if (open) {
+      if (x.type === "user" && blocks.some(b => b?.type === "tool_result")) {
+        if (sawCall) open = false;
+        else for (const b of blocks) if (b?.type === "tool_result") results.add(b.tool_use_id);
+      } else if (x.type === "assistant") {
+        for (const b of blocks.filter(b => b?.type === "tool_use").reverse()) {
+          sawCall = true;
+          if (!results.has(b.id)) t.pending.unshift({ id: String(b.id || ""), name: String(b.name || ""), input: clipInput(b.input ?? null) });
+        }
+      }
+    }
+    const m = claudeMessage(x);
+    if (!m) continue;
+    open = false;
+    if (m.role === "user") { t.prompt = m.text; t.more = false; return; }
+    t.add(m.text, m.at);
+  }
+}
+async function codexTurn(lines, t) {
+  // As tail(): the events when the file has any, else the response items; the turn ends at the first prompt met.
+  const events = turnParts(Infinity), items = turnParts(Infinity);
+  let done = null;
+  for await (const line of lines) {
+    if (!CODEX_LINE.test(line.toString("latin1", 0, LINE_HEAD))) continue;
+    const m = codexMessage(parse(line.toString("utf8")));
+    if (!m) continue;
+    const list = m.event ? events : items;
+    if (m.role === "user") { list.prompt = m.text; list.more = false; done = list; break; }
+    list.parts.unshift({ text: m.text, at: m.at });
+  }
+  const from = events.parts.length || done === events ? events : items;
+  for (const p of from.parts.reverse()) t.add(p.text, p.at);
+  t.prompt = done ? done.prompt : "";
+  t.more = !done;
+}
+function openCodeTurn(id, dbFile, t) {
+  let DatabaseSync;
+  try { ({ DatabaseSync } = require("node:sqlite")); } catch { return false; }
+  if (!fs.existsSync(dbFile)) return false;
+  const db = new DatabaseSync(dbFile, { readOnly: true });
+  try {
+    db.exec('PRAGMA busy_timeout = 1000');
+    const rows = db.prepare("SELECT type, time_created AS at, data FROM session_message WHERE session_id = ? AND type IN ('user', 'assistant') ORDER BY seq DESC LIMIT 400").all(id);
+    if (!rows.length) return false;
+    for (const row of rows) {
+      const d = parse(row.data);
+      const text = row.type === "user" ? d?.text : contentText(d?.content?.filter(p => !p.synthetic && !p.ignored));
+      if (typeof text !== "string" || !text.trim()) continue;
+      if (row.type === "user") { t.prompt = text.trim(); t.more = false; break; }
+      t.add(text.trim(), Number(d?.time?.created) || Number(row.at) || 0);
+    }
+    return true;
+  } finally { db.close(); }
+}
+async function lastTurn(session, { openCodeDb, max = TURN_MAX } = {}) {
+  const t = turnParts(max);
+  if (session.agent === "OpenCode") {
+    if (!openCodeDb || !openCodeTurn(session.id, openCodeDb, t)) return null;
+  } else {
+    if (!session.file) return null;
+    let fh;
+    try { fh = await fs.promises.open(session.file, "r"); } catch { return null; }
+    try {
+      const lines = linesFromEnd(fh, (await fh.stat()).size);
+      await (session.agent === "Codex" ? codexTurn(lines, t) : claudeTurn(lines, t));
+    } finally { await fh.close(); }
+  }
+  return { agent: session.agent, id: session.id, at: t.at, prompt: t.prompt, parts: t.parts, cut: t.cut, more: t.more, pending: t.pending };
+}
+
+module.exports = { preview, lastTurn, NOISE_PROMPT, contentText, _test: { claudeMessage, codexMessage, linesFromEnd, readHead, count, claude, codex, cache } };

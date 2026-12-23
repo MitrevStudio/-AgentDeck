@@ -35,6 +35,7 @@ const CLIPBOARD_CHARS = 2 * MAX_CHARACTERS + 1; // one past what tts.limitText l
 const VOICETRAY_MUTEX = "Local\\VoiceTray.SingleInstance";
 // Text is looked up when it is shown, so it is always in the language of the moment.
 const keepRecording = () => t("voice.notice.keepRecording");
+const liveModeOn = () => t("voice.notice.liveModeOn");
 
 const menuText = s => String(s).replace(/&/g, "&&"); // a single & is a mnemonic marker in Windows menus
 const logError = what => e => console.error(`${what}:`, e);
@@ -77,6 +78,7 @@ async function initVoice({ balloon = () => {}, onTrayChanged = () => {}, icon, p
   let editingHotkeys = false; // the Settings page is recording a new combination
   let trayTimer = null;
   let disposed = false;
+  let liveMode = false;   // Live Mode holds the microphone and speaks (setLiveMode): nothing here records or reads
 
   // "Copied, press Ctrl+V" goes on the panel when it was watching that dictation, otherwise into a balloon - the
   // choice VoiceTray made between its card and a balloon.
@@ -106,7 +108,7 @@ async function initVoice({ balloon = () => {}, onTrayChanged = () => {}, icon, p
   }
 
   // ---------- panel ----------
-  const busy = () => Boolean(rec || capturing) || tts.isActive() || commands.active;
+  const busy = () => Boolean(rec || capturing) || tts.isActive() || commands.active || liveMode;
   function panel(state, data, who) { dropOffer(); owner = who; overlay.show(state, data); }
   // A fresh panel at the cursor (VoiceTray closed and re-created its window).
   function freshPanel(state, data, who) { overlay.hide(); panel(state, data, who); }
@@ -177,6 +179,7 @@ async function initVoice({ balloon = () => {}, onTrayChanged = () => {}, icon, p
     // One recording at a time: during a voice command the dictation key ends it (and does only that) - a command
     // spoken after a click on the menu's microphone is finished, anything else cancelled.
     if (commands.active && !rec) return commands.dictateKey();
+    if (liveMode && !rec) return balloon(liveModeOn());
     const recording = Boolean(rec);
     talk.press({ recording, mode: settings.load().pushToTalk });
     toggleRecording(win32.foreground());
@@ -208,6 +211,7 @@ async function initVoice({ balloon = () => {}, onTrayChanged = () => {}, icon, p
   function toggleRecording(target = null) {
     if (disposed) return;
     if (!rec && commands.active) return commands.cancel(); // the tray's Record during a voice command
+    if (!rec && liveMode) return balloon(liveModeOn());
     const stopping = rec;
     const run = stopping ? stopRecording() : startRecording(target);
     const r = stopping || rec; // startRecording sets rec before its first await
@@ -352,6 +356,7 @@ async function initVoice({ balloon = () => {}, onTrayChanged = () => {}, icon, p
       return;
     }
     if (commands.active || editCapture) return;
+    if (liveMode) return balloon(liveModeOn());
     if (tts.isActive()) tts.stop();
     const run = startRecording(null, { ask: true });
     const r = rec;
@@ -373,13 +378,14 @@ async function initVoice({ balloon = () => {}, onTrayChanged = () => {}, icon, p
       return;
     }
     if (commands.active || editCapture) return;
+    if (liveMode) return balloon(liveModeOn());
     if (tts.isActive()) tts.stop();
     const target = win32.foreground();
     const token = editCapture = {};
     selection.capture(target).catch(e => ({ text: "", failure: "Error", message: e.message })).then(sel => {
       if (editCapture !== token || disposed) return;
       editCapture = null;
-      if (rec) return;
+      if (rec || liveMode) return;
       if (!sel.text?.trim() || sel.failure === "NothingSelected") return readAloudNotice(t("voice.edit.nothing.title"), t("voice.edit.nothing.detail"));
       if (sel.failure !== "None") return readAloudNotice(...selectionProblem(sel));
       const run = startRecording(target, { editSource: sel.text });
@@ -394,6 +400,7 @@ async function initVoice({ balloon = () => {}, onTrayChanged = () => {}, icon, p
   // ---------- read-aloud ----------
   function onReadAloudKey() {
     if (rec) return balloon(keepRecording());
+    if (liveMode) return balloon(liveModeOn());
     if (commands.active) return commands.cancel(); // the reading would take the panel from the command's card
     if (offer) return readOffer("hotkey");
     // Pressed during a reading it stops: the selection is usually still highlighted, and reading it would restart
@@ -417,6 +424,7 @@ async function initVoice({ balloon = () => {}, onTrayChanged = () => {}, icon, p
     const clipText = sel.failure === "NothingSelected" ? await selection.clipboardText(CLIPBOARD_CHARS).catch(() => null) : null;
     if (capturing !== token) return;
     capturing = null;
+    if (liveMode) return;
     if (clipText?.trim()) return offerClipboard(clipText, copied);
     if (sel.failure !== "None" || !sel.text.trim()) return readAloudNotice(...selectionProblem(sel));
     tts.start(sel.text);
@@ -469,6 +477,7 @@ async function initVoice({ balloon = () => {}, onTrayChanged = () => {}, icon, p
 
   // Re-read from History, Retry after a failure.
   function readText(text) {
+    if (liveMode) throw new Error(liveModeOn());
     if (rec) throw new Error(keepRecording());
     if (commands.active) commands.cancel(); // the reading takes the panel, and a card nobody sees must not keep Esc
     capturing = null;
@@ -525,7 +534,7 @@ async function initVoice({ balloon = () => {}, onTrayChanged = () => {}, icon, p
       close: () => { if (owner === COMMAND) closePanel(); }
     },
     escape: { register: onPress => hotkeys.register("cancel", "Escape", onPress), unregister: () => hotkeys.unregister("cancel") },
-    busy: () => Boolean(rec),
+    busy: () => Boolean(rec) || liveMode,
     stopReading: () => { capturing = null; if (tts.isActive()) tts.stop(); },
     addRecord: id => q.addRecord(id),
     holdLabel: () => general?.hotkey?.()?.current || "",
@@ -555,9 +564,52 @@ async function initVoice({ balloon = () => {}, onTrayChanged = () => {}, icon, p
   }
   // Held down while a dictation records: the open menu says why nothing happens.
   function holdCommand() {
-    const r = commands.start("hold");
+    const r = liveMode ? { error: liveModeOn() } : commands.start("hold");
     if (r?.error) app?.onState?.({ ...commands.state(), error: r.error });
   }
+
+  // ---------- Live Mode ----------
+  // While Live Mode is on (live-mode/index.js) its own page holds the microphone and the voice model speaks: a
+  // dictation, a voice question or edit, a voice command and a reading are refused with a word of why, and what runs
+  // as it turns on ends - a dictation is finished (what was said is still transcribed and delivered), a voice command
+  // and a reading are stopped. Records already on their way to text go on: they need no microphone.
+  function setLiveMode(on) {
+    on = on === true;
+    if (disposed || on === liveMode) return liveMode;
+    liveMode = on;
+    if (on) {
+      capturing = null;
+      editCapture = null;
+      if (offer) closePanel();
+      if (tts.isActive()) tts.stop();
+      commands.cancel();
+      if (rec && !rec.stopping) stopRecording().catch(logError("Stopping the recording for Live Mode failed"));
+    }
+    trayChanged();
+    return liveMode;
+  }
+  // What is going on, for whoever shares the microphone and the speakers with this.
+  const activity = () => ({ liveMode, recording: Boolean(rec), reading: Boolean(capturing) || tts.isActive(), command: commands.active });
+
+  // What the History and Settings windows reach over IPC (windows.js), for a caller in this process (Live Mode's
+  // tools). No API key is in any of it.
+  const api = {
+    setLiveMode, activity,
+    readText, // throws with the reason while Live Mode is on or a dictation records
+    setCommandSettings,
+    microphones: () => recorder.listDevices(),
+    history: {
+      count: () => store.count(),
+      list: opts => store.list(opts),
+      get: id => store.get(id),
+      remove: id => q.discard(id),
+      clear: () => q.clearHistory(),
+      // A failed dictation again; a finished one transcribed anew from its audio (paid again).
+      retry: id => q.retry(id),
+      retranscribe: id => q.retranscribe(id)
+    },
+    openHistory: () => { windows.openHistory(); }
+  };
 
   // Settings -> Commands, applied at once.
   function commandSettings() {
@@ -658,7 +710,9 @@ async function initVoice({ balloon = () => {}, onTrayChanged = () => {}, icon, p
     openHistory: () => windows.openHistory(),
     openSettings: pane => windows.openSettings(pane),
     // The edge menu's microphone: start / finish / stop a command, and what its button shows.
-    command: { toggle: () => commands.toggle(), state: () => commands.state() }
+    command: { toggle: () => (liveMode && !commands.active ? { ok: false, error: liveModeOn() } : commands.toggle()), state: () => commands.state() },
+    // Live Mode: setLiveMode(on) while it holds the microphone; api: what its tools call (above).
+    setLiveMode, api
   };
 }
 

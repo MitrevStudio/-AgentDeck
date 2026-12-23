@@ -1,0 +1,8 @@
+/* Settings -> Live Mode (settings-live-mode.js): only what settings.css does not already give every tab. */
+body:not([data-tab="liveMode"]) [data-for="liveMode"] { display: none; }
+#liveMode .vl-about { margin: 0 0 12px; }
+#liveMode .select.vs-narrow { min-width: 340px; }
+#liveMode .vl-other { width: 100%; margin-top: 6px; user-select: text; }
+#liveMode .vl-cost { margin-top: 8px; }
+#liveMode .select:disabled { opacity: .45; cursor: default; }
+#liveMode .vs-err:empty { display: none; }
