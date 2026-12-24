@@ -1,3 +1,2 @@
-# Shell scripts run on Linux: LF whatever the checkout (autocrlf) does to the rest.
-*.sh text eol=lf
+# The Gradle wrapper runs on Linux: LF whatever the checkout does to the rest.
 gradlew text eol=lf
