@@ -4,6 +4,7 @@
 //   android   the phone app for Android (the APK on the release, the bundle for Google Play)
 //   ios       the phone app for the iPhone (TestFlight)
 //   relay     the relay's Docker image
+//   voice     the voice app for Android (its APK on the release)
 //
 // A part is built when something that goes into it changed since that part was last released - not since the
 // last push: a part that was skipped for five releases is compared with where it was built five releases ago.
@@ -21,7 +22,7 @@
 //   - android, ios: mobile/ (each without the other's project and scripts), and the files of the root that the
 //     page imports - followed from mobile/src/main.js, so a change in src/mesh that the phone does not bundle
 //     builds no phone app. The root's package-lock.json counts only when a package of those files changed in it.
-//   - voice-android/, the app that only talks, goes into nothing yet: it is built by hand.
+//   - voice: voice-android/ alone - it has its own link to the mesh, in Kotlin - without its tools and tests.
 //   - docs, tests, the workflows and the tools around them go into nothing.
 //   - a path this file does not know builds everything.
 //
@@ -31,7 +32,7 @@ const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const PARTS = ["desktop", "android", "ios", "relay"];
+const PARTS = ["desktop", "android", "ios", "relay", "voice"];
 const SELF = "scripts/release-parts.js"; // a release whose commit has it was built part by part
 const PHONE_ENTRY = "mobile/src/main.js";
 
@@ -44,7 +45,7 @@ function partsOfPath(file) {
   if (file.endsWith(".md") || under(file, "docs") || under(file, ".github") || under(file, "scripts")) return [];
   if (["LICENSE", ".gitignore", ".releaserc.json", "host/install.sh", "host/docker-compose.yml"].includes(file)) return [];
 
-  if (under(file, "voice-android")) return [];
+  if (under(file, "voice-android")) return under(file, "voice-android/tools") || /^voice-android\/[^/]+\/src\/test\//.test(file) ? [] : ["voice"];
   if (under(file, "mobile")) {
     if (["mobile/.gitignore", "mobile/scripts/serve.mjs"].includes(file)) return []; // serve.mjs: the page in a browser, for development
     if (under(file, "mobile/android") || /^mobile\/scripts\/(gradle|play-[^/]*)\.mjs$/.test(file)) return ["android"];
@@ -173,9 +174,9 @@ function describe(result) {
 // after a release without the Android app the last APK is copied onto it, after a release with only the phone
 // apps the new APK replaces the one it had. releases: GitHub's list; latest: the tag of the one marked latest.
 // -> null when there is nothing to do, or { to, from, name, remove } - copy `name` from release `from` (null when
-// `to` already has it) and remove the older APKs listed.
-function apkCarry(releases, latest) {
-  const version = name => { const m = /^AgentDeck-(\d+)\.(\d+)\.(\d+)\.apk$/.exec(name); return m && m.slice(1).map(Number); };
+// `to` already has it) and remove the older APKs listed. app: whose APK, by the start of its name.
+function apkCarry(releases, latest, app = "AgentDeck") {
+  const version = name => { const m = new RegExp(`^${app}-(\\d+)\\.(\\d+)\\.(\\d+)\\.apk$`).exec(name); return m && m.slice(1).map(Number); };
   const found = [];
   for (const r of releases) {
     if (r.draft) continue;
@@ -216,17 +217,20 @@ function main(argv) {
     const repo = process.env.GITHUB_REPOSITORY;
     let latest = "";
     try { latest = gh("api", `repos/${repo}/releases/latest`, "--jq", ".tag_name").trim(); } catch { /* no release is marked latest */ }
-    const todo = apkCarry(JSON.parse(gh("api", `repos/${repo}/releases?per_page=100`)), latest);
-    if (!todo) return console.log(`Nothing to do: ${latest || "no release"} is the latest release and has the newest APK (or there is none yet)`);
-    if (todo.from) {
-      const dir = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || require("node:os").tmpdir(), "agentdeck-apk-"));
-      gh("release", "download", todo.from, "--pattern", todo.name, "--dir", dir);
-      gh("release", "upload", todo.to, path.join(dir, todo.name), "--clobber");
-      console.log(`${todo.name} copied from ${todo.from} onto ${todo.to}`);
-    }
-    for (const name of todo.remove) {
-      gh("release", "delete-asset", todo.to, name, "--yes");
-      console.log(`${name} removed from ${todo.to}`);
+    const releases = JSON.parse(gh("api", `repos/${repo}/releases?per_page=100`));
+    for (const app of ["AgentDeck", "AgentDeck-Voice"]) {
+      const todo = apkCarry(releases, latest, app);
+      if (!todo) { console.log(`${app}: nothing to do, ${latest || "no release"} is the latest release and has the newest APK (or there is none yet)`); continue; }
+      if (todo.from) {
+        const dir = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || require("node:os").tmpdir(), "agentdeck-apk-"));
+        gh("release", "download", todo.from, "--pattern", todo.name, "--dir", dir);
+        gh("release", "upload", todo.to, path.join(dir, todo.name), "--clobber");
+        console.log(`${todo.name} copied from ${todo.from} onto ${todo.to}`);
+      }
+      for (const name of todo.remove) {
+        gh("release", "delete-asset", todo.to, name, "--yes");
+        console.log(`${name} removed from ${todo.to}`);
+      }
     }
   } else {
     console.error("usage: node scripts/release-parts.js plan [--force part,part] | carry-apk");

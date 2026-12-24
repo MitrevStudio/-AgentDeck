@@ -82,7 +82,7 @@ try {
   // Nothing changed: nothing is built, and every part is compared with the last release of everything.
   start();
   assert.deepEqual(built(), []);
-  assert.deepEqual(Object.values(plan()).map(r => r.since), Array(4).fill(BASELINE));
+  assert.deepEqual(Object.values(plan()).map(r => r.since), Array(parts.PARTS.length).fill(BASELINE));
 
   // One kind of change at a time.
   const cases = [
@@ -110,11 +110,12 @@ try {
     [{ "mobile/scripts/xcode.mjs": "// more\n" }, ["ios"]],
     [{ "mobile/scripts/ios-signing.mjs": "// new\n" }, ["ios"]],
     [{ "mobile/scripts/serve.mjs": "// new\n" }, []],
-    [{ "voice-android/app/build.gradle.kts": "// new\n" }, []],
+    [{ "voice-android/app/build.gradle.kts": "// new\n" }, ["voice"]],
+    [{ "voice-android/README.md": "// new\n", "voice-android/tools/e2e/run.mjs": "// new\n", "voice-android/link/src/test/kotlin/A.kt": "// new\n" }, []],
     [{ "src/renderer.js": null }, ["desktop"]],
     // A path nobody has placed yet builds everything.
-    [{ "tools/new-thing.js": "// new\n" }, ["desktop", "android", "ios", "relay"]],
-    [{ ".gitattributes": "* text=auto\n" }, ["desktop", "android", "ios", "relay"]]
+    [{ "tools/new-thing.js": "// new\n" }, parts.PARTS],
+    [{ ".gitattributes": "* text=auto\n" }, parts.PARTS]
   ];
   for (const [files, expected] of cases) {
     start();
@@ -195,7 +196,7 @@ try {
 
   // The summary names the cause.
   const rows = parts.describe(plan(["ios"]));
-  assert.deepEqual(rows.map(r => r.build), ["build", "skip", "build", "skip"]);
+  assert.deepEqual(rows.map(r => r.build), ["build", "skip", "build", "skip", "skip"]);
   assert.match(rows[0].cause, /src\/renderer\.js/);
   assert.match(rows[2].cause, /asked for by hand/);
 
@@ -216,13 +217,13 @@ try {
   git("tag", "v1.28.2");
   git("merge", "-q", "--no-edit", "part-by-part");
   assert.deepEqual(built(), []);
-  assert.deepEqual(Object.values(plan()).map(r => r.since), Array(4).fill("v1.28.2"));
+  assert.deepEqual(Object.values(plan()).map(r => r.since), Array(parts.PARTS.length).fill("v1.28.2"));
   // The first release of the new workflow: only the desktop changed, and its build fails - no part tag at all.
   // v1.28.3 is not taken for a release of everything: the desktop is still to be built, the rest stands at 1.28.2.
   commit({ "src/renderer.js": "// 1.28.3\n" }, "fix: the window");
   git("tag", "v1.28.3");
   assert.deepEqual(built(), ["desktop"]);
-  assert.deepEqual(Object.values(plan()).map(r => r.since), Array(4).fill("v1.28.2"));
+  assert.deepEqual(Object.values(plan()).map(r => r.since), Array(parts.PARTS.length).fill("v1.28.2"));
   commit({ "mobile/ios/App/Info.plist": "<plist>1.28.4</plist>\n" }, "fix: the iPhone app");
   git("tag", "v1.28.4"); git("tag", "desktop-v1.28.4"); git("tag", "ios-v1.28.4");
   assert.deepEqual(built(), []);
@@ -232,7 +233,7 @@ try {
   start();
   git("tag", "relay-v1.28.1");
   git("tag", "-d", BASELINE);
-  assert.deepEqual(built(), ["desktop", "android", "ios"]);
+  assert.deepEqual(built(), ["desktop", "android", "ios", "voice"]);
   assert.match(plan().desktop.why, /no earlier release/);
   git("tag", BASELINE, "part-by-part~1");
 
@@ -243,7 +244,7 @@ try {
   const cli = (...args) => execFileSync(process.execPath, [path.join(__dirname, "release-parts.js"), ...args], { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GITHUB_OUTPUT: outputs, GITHUB_STEP_SUMMARY: summary } });
   cli("plan", "--force", "ios");
   assert.deepEqual(fs.readFileSync(outputs, "utf8").trim().split("\n"), [
-    "desktop=false", "force_desktop=false", "android=false", "force_android=false", "ios=true", "force_ios=true", "relay=true", "force_relay=false", "any=true", "forced=true"]);
+    "desktop=false", "force_desktop=false", "android=false", "force_android=false", "ios=true", "force_ios=true", "relay=true", "force_relay=false", "voice=false", "force_voice=false", "any=true", "forced=true"]);
   assert.match(fs.readFileSync(summary, "utf8"), /\| relay \| \*\*build\*\* \| v1\.28\.0 \| host\/bin\/host\.js \|/);
   fs.rmSync(outputs); fs.rmSync(summary);
   assert.throws(() => cli("plan", "--force", "phone"), /not a part: phone/);
@@ -265,6 +266,10 @@ try {
   // The newest is there already, beside an older one that was left behind.
   assert.deepEqual(parts.apkCarry([release("v1.29.0", [...desktop("1.29.0"), "AgentDeck-1.28.0.apk", "AgentDeck-1.29.1.apk"]), release("v1.29.1", ["AgentDeck-1.29.1.apk"])], "v1.29.0"),
     { to: "v1.29.0", from: null, name: "AgentDeck-1.29.1.apk", remove: ["AgentDeck-1.28.0.apk"] });
+  // The voice app's APK is carried by itself, and neither app takes the other's for its own.
+  const both = [release("v1.29.1", ["AgentDeck-Voice-1.29.1.apk"]), release("v1.29.0", [...desktop("1.29.0"), "AgentDeck-1.29.0.apk", "AgentDeck-Voice-1.28.0.apk"])];
+  assert.equal(parts.apkCarry(both, "v1.29.0"), null);
+  assert.deepEqual(parts.apkCarry(both, "v1.29.0", "AgentDeck-Voice"), { to: "v1.29.0", from: "v1.29.1", name: "AgentDeck-Voice-1.29.1.apk", remove: ["AgentDeck-Voice-1.28.0.apk"] });
   // No APK anywhere, or no latest release: nothing to do. Other files are never touched.
   assert.equal(parts.apkCarry([release("v1.29.0", desktop("1.29.0"))], "v1.29.0"), null);
   assert.equal(parts.apkCarry([release("v1.29.1", ["AgentDeck-1.29.1.apk"])], ""), null);
@@ -315,6 +320,21 @@ assert.deepEqual(goesInto("mobile/capacitor.config.json"), ["android", "ios"]);
 for (const file of fs.readdirSync(path.join(root, "mobile", "scripts"))) {
   const into = goesInto(`mobile/scripts/${file}`);
   assert.ok(into.length <= 2 && into.every(p => p === "android" || p === "ios"), `mobile/scripts/${file}`);
+}
+
+// The workflows: the secrets are in reach of the release alone, a pull request of a stranger only reads, and every
+// action is held at a commit.
+const flows = path.join(root, ".github", "workflows");
+for (const file of fs.readdirSync(flows)) {
+  const text = fs.readFileSync(path.join(flows, file), "utf8").replace(/\r\n/g, "\n");
+  const code = text.split("\n").filter(line => !/^\s*#/.test(line)).join("\n");
+  assert.doesNotMatch(code, /pull_request_target|workflow_run|issue_comment|self-hosted/, `${file}: a stranger's code must not meet our secrets or computers`);
+  assert.match(code, /^permissions:\n  contents: read\n/m, `${file}: read only by default`);
+  if (file !== "release.yml") assert.doesNotMatch(code, /secrets\.|: write/, `${file}: no secret and no writing outside release.yml`);
+  for (const [, action] of code.matchAll(/uses: (.+)/g)) assert.match(action, /^[\w./-]+@[0-9a-f]{40} # v/, `${file}: ${action} is not held at a commit`);
+  const checkouts = code.split("uses: actions/checkout@").slice(1).map(s => s.split(/\n\s*- /)[0]);
+  for (const c of checkouts) assert.match(c, /persist-credentials: false/, `${file}: a checkout leaves its token in .git/config`);
+  for (const line of code.split("\n")) if (/\$\{\{.*github\.(event|head_ref)/.test(line)) assert.fail(`${file}: a stranger's words in a script: ${line.trim()}`);
 }
 
 console.log("release parts OK");

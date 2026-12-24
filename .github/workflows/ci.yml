@@ -5,12 +5,19 @@ on:
   push:
     branches-ignore: [main]
 
+# A pull request runs code nobody has read yet: it gets a token that only reads, and no secret is named here. Never
+# pull_request_target, and never a runner of our own; scripts/test-release-parts.js holds all of this.
+permissions:
+  contents: read
+
 jobs:
   check:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -98,8 +105,10 @@ jobs:
   check-linux:
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -146,15 +155,17 @@ jobs:
   mobile-android:
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: |
             package-lock.json
             mobile/package-lock.json
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 21
@@ -171,10 +182,47 @@ jobs:
           unzip -l android/app/build/outputs/bundle/release/app-release.aab | grep "base/manifest/AndroidManifest.xml"
         env:
           AGENTDECK_VERSION: 1.23.4
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: agentdeck-android-debug
           path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
+
+  # The voice app (voice-android/): its tests, lint, and the release build - signed with a throwaway key here, so the
+  # APK is only to be tried on a phone that does not have the released one. The signed APK comes from release.yml.
+  voice-android:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # gradle-wrapper.jar is a program in the repository that a review does not show: both apps' must be Gradle's own.
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      # The tests of :link talk to real nodes of src/mesh, whose packages live in the root; nothing of the desktop is
+      # built here.
+      - run: npm ci --ignore-scripts
+      - name: Test, lint and build
+        working-directory: voice-android
+        run: ./gradlew :link:test testDebugUnitTest lintDebug :app:assembleRelease
+        env:
+          AGENTDECK_VERSION: 1.23.4
+      - name: The version is the one that was asked for
+        run: |
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/aapt" dump badging voice-android/app/build/outputs/apk/release/app-release.apk > "$RUNNER_TEMP/apk-info.txt"
+          grep "package: name='com.mitrevstudio.agentdeck.voice' versionCode='1023004' versionName='1.23.4'" "$RUNNER_TEMP/apk-info.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agentdeck-voice-test
+          path: voice-android/app/build/outputs/apk/release/app-release.apk
           retention-days: 7
 
   # The iPhone app (mobile/ios), on a Mac of GitHub's - there is none here. Built for the simulator and run in one
@@ -184,8 +232,10 @@ jobs:
   mobile-ios:
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -203,7 +253,7 @@ jobs:
         working-directory: mobile
       - name: Run it in the simulator
         run: node scripts/ios-simulator.js mobile/ios/build/sim/AgentDeck.app ios-screenshots
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: agentdeck-ios-screenshots
@@ -223,7 +273,9 @@ jobs:
   docker-relay:
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: docker build -f host/Dockerfile -t agentdeck-relay:ci .
       - name: Start it and wait until it is healthy
         run: |

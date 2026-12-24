@@ -6,6 +6,13 @@ plugins {
 // -PvoiceEmulator       builds for the x86_64 emulator instead of a phone (arm64-v8a).
 val emulator = providers.gradleProperty("voiceEmulator").isPresent
 
+// The version of the GitHub release, as in mobile/android: AGENTDECK_VERSION=1.23.4 -> "1.23.4", 1023004. A build at
+// home is 0.0.0.
+val appVersion = providers.environmentVariable("AGENTDECK_VERSION").orNull ?: "0.0.0"
+val appCode = appVersion.substringBefore('-').split('.').map { it.toInt() }.let { (major, minor, patch) -> maxOf(1, major * 1_000_000 + minor * 1_000 + patch) }
+// The release key, from the secrets of the release workflow; never in the repository.
+val releaseKey = providers.environmentVariable("ANDROID_KEYSTORE_FILE").orNull
+
 android {
     namespace = "com.mitrevstudio.agentdeck.voice"
     compileSdk = 36
@@ -14,18 +21,26 @@ android {
         applicationId = "com.mitrevstudio.agentdeck.voice"
         minSdk = 28
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.2.1"
+        versionCode = appCode
+        versionName = appVersion
         ndk { abiFilters += if (emulator) "x86_64" else "arm64-v8a" }
     }
 
+    signingConfigs {
+        if (releaseKey != null) create("release") {
+            storeFile = file(releaseKey)
+            storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+            keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // A test app that stays on its owner's phone: the debug key signs it, so there is no key to look after.
-            signingConfig = signingConfigs.getByName("debug")
+            // A build at home is signed with the debug key: the workflow refuses to publish one.
+            signingConfig = signingConfigs.getByName(if (releaseKey != null) "release" else "debug")
         }
     }
     compileOptions {

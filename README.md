@@ -786,7 +786,7 @@ Pushes to `main` run validation and semantic-release. Conventional Commits deter
 | `feat!: ...` or a `BREAKING CHANGE:` footer | Major |
 | `docs: ...`, `chore: ...`, `refactor: ...` | No release by default |
 
-A release builds only the parts that changed. There are four: the desktop app (Windows installer and Linux AppImage), the Android app, the iPhone app, and the relay's Docker image. Before anything is versioned, [`scripts/release-parts.js`](scripts/release-parts.js) compares each part with the commit it was last released from, not with the previous push, so changes pile up for a part until it is built. Each job that gets its part out leaves a tag on the commit it built (`desktop-v1.29.0`, `android-v…`, `ios-v…`, `relay-v…`); a part whose build failed gets none and is built again with the next release. The run's summary lists every part, what it was compared with and which files decided.
+A release builds only the parts that changed. There are five: the desktop app (Windows installer and Linux AppImage), the Android app, the voice app for Android, the iPhone app, and the relay's Docker image. Before anything is versioned, [`scripts/release-parts.js`](scripts/release-parts.js) compares each part with the commit it was last released from, not with the previous push, so changes pile up for a part until it is built. Each job that gets its part out leaves a tag on the commit it built (`desktop-v1.29.0`, `android-v…`, `ios-v…`, `relay-v…`, `voice-v…`); a part whose build failed gets none and is built again with the next release. The run's summary lists every part, what it was compared with and which files decided.
 
 | A push to `main` that changes | Builds and publishes |
 | --- | --- |
@@ -794,7 +794,8 @@ A release builds only the parts that changed. There are four: the desktop app (W
 | The phone app only (`mobile/`) | Android and iPhone apps; `mobile/android` alone only Android, `mobile/ios` alone only the iPhone app |
 | Code both bundle (the files of `src/` the phone's page imports, such as `src/mesh/noise.js`) | Everything that bundles it |
 | The relay only (`host/bin`, `host/Dockerfile`, `host/package*.json`) | The Docker image |
-| Docs, tests, `scripts/`, the workflows, the voice app (`voice-android/`, built by hand for now) | Nothing: no version, no tag, no release. The commits are part of the next release |
+| The voice app only (`voice-android/`, without its tools and tests) | `AgentDeck-Voice-<version>.apk` |
+| Docs, tests, `scripts/`, the workflows | Nothing: no version, no tag, no release. The commits are part of the next release |
 | A path the script does not know | Everything |
 
 All parts share one line of versions; a part that is not built skips that version. The commit messages still decide whether there is a version at all: a push of only `docs:` or `chore:` commits releases nothing, whatever it touches, and its changes wait for the next `fix:` or `feat:`.
@@ -805,9 +806,13 @@ A release without the desktop app is published too, but not marked as the latest
 
 The Android job builds the phone app (`mobile/`) with the release's version, signs it with the release key kept in the repository's secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) and attaches `AgentDeck-<version>.apk`. Every release must be signed with the same key, or Android will not install it over the previous one. The same build goes to Google Play's internal testing track as a bundle, with the key of a service account in the `PLAY_SERVICE_ACCOUNT_JSON` secret. The iPhone job builds on a GitHub Mac and uploads to TestFlight. Neither phone job holds the release back or fails it: without its secrets an upload is skipped, and a failed one is a warning on the run. Setup for both stores is in [docs/MOBILE.md](docs/MOBILE.md).
 
+The voice app (`voice-android/`) is tested, built with the same version and signed with the same release key, and attached as `AgentDeck-Voice-<version>.apk`; it goes to no store. The latest release always carries its newest APK too. An APK built at home is signed with the debug key of that computer: Android installs the released one only after the home-built one is removed, and the phone is then paired again.
+
+The secrets are used by the release workflow alone, which runs on `main` only. Pull requests run with a token that can only read and with no secrets, every action is held at a commit, and `npm run test:release` fails when a workflow breaks one of these rules.
+
 To build a part whatever changed, run the Release workflow by hand (**Actions → Release → Run workflow**) and tick it. If the commits since the last release ask for a new version, the ticked parts go out with it; if not, they are built again from the newest version's tag under the same number. Apple and Google Play accept a version number only once, so a phone app that already reached them needs a new version.
 
-Pull requests and non-main branches run checks and an unpacked packaging build on both Windows and Linux, and build a debug APK and an unsigned Play bundle of the phone app (the APK is kept as a workflow artifact for a week). The Linux job skips the Electron UI test (`test:git-ui`), which needs a display. See the [CI workflow](.github/workflows/ci.yml) and [release workflow](.github/workflows/release.yml).
+Pull requests and non-main branches run checks and an unpacked packaging build on both Windows and Linux, and build a debug APK and an unsigned Play bundle of the phone app (the APK is kept as a workflow artifact for a week). The voice app is tested, linted and built there as well. The Linux job skips the Electron UI test (`test:git-ui`), which needs a display. See the [CI workflow](.github/workflows/ci.yml) and [release workflow](.github/workflows/release.yml).
 
 ## Architecture
 
