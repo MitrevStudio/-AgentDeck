@@ -141,7 +141,7 @@ const until = async (test, what, ms = 20000, step = 50) => {
   for (;;) {
     const v = await test();
     if (v) return v;
-    if (Date.now() - from > ms) throw new Error(`timed out: ${what}`);
+    if (Date.now() - from > ms * (process.env.CI ? 4 : 1)) throw new Error(`timed out: ${what}`);
     await sleep(step);
   }
 };

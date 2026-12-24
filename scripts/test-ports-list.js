@@ -203,7 +203,9 @@ function parsers() {
     // Windows without koffi (the headless host): the PowerShell process list gives the same parents and names.
     if (process.platform === "win32") {
       const t2 = process.hrtime.bigint();
-      const procs = await _test.windowsPowerShell();
+      // The first PowerShell of a fresh machine (GitHub's) can take longer to start than the query may last.
+      let procs = null;
+      for (let i = 0; i < 4 && !procs; i++) procs = await _test.windowsPowerShell();
       console.log(`  PowerShell process list (the fallback without koffi): ${procs ? procs.size : 0} processes in ${(Number(process.hrtime.bigint() - t2) / 1e6).toFixed(0)} ms`);
       assert.ok(procs, "the PowerShell query answered");
       assert.equal(procs.get(process.pid).parent, process.ppid);
