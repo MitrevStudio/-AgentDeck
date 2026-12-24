@@ -141,7 +141,7 @@ const until = async (test, what, ms = 20000, step = 50) => {
   for (;;) {
     const v = await test();
     if (v) return v;
-    if (Date.now() - from > ms * (process.env.CI ? 4 : 1)) throw new Error(`timed out: ${what}`);
+    if (Date.now() - from > ms) throw new Error(`timed out: ${what}`);
     await sleep(step);
   }
 };
@@ -380,6 +380,8 @@ async function main() {
   };
   const h = node("H-FILES", { api: async (m, p, peer) => {
     if (m === "files.list" && held?.test(p)) { const gate = held; gate.count++; await gate.wait; }
+    // On a fast machine the big file is here before Stop is pressed: its pieces take their time.
+    if (m === "files.read" && /huge\.bin$/.test(String(p?.path))) await sleep(150);
     if (["files.delete", "files.rename", "files.copy", "files.mkdir", "files.begin"].includes(m)) {
       const wild = [p?.path, p?.from, p?.to].filter(v => v !== undefined && !(typeof v === "string" && inRoot(v)));
       if (wild.length) { outside.push(`${m} ${J(wild)}`); throw new HostError("notAllowed"); }
