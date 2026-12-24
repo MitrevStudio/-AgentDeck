@@ -481,9 +481,8 @@ class InteropTest {
                     out.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n$extra\r\n".toByteArray())
                     out.write(head)
                     runCatching { repeat(20_000) { out.write(body) } }
-                    // Closed with something unread, the socket is reset, and what was just written may never be seen.
+                    // Left open until the phone hangs up: closed first, a slow phone finds the end before the answer.
                     runCatching {
-                        socket.shutdownOutput()
                         socket.soTimeout = 3_000
                         while (socket.getInputStream().read() >= 0) Unit
                     }
