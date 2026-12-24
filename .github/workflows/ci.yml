@@ -28,7 +28,6 @@ jobs:
       - run: npm run test:terminal-copy
       - run: npm run test:term-links
       - run: npm run test:git
-      - run: npm run test:git-ui
       - run: node scripts/test-remote-state.js
       - run: node scripts/test-resources.js
       - run: npm run test:load
@@ -52,9 +51,6 @@ jobs:
       - run: npm run test:agent-setup
       - run: npm run test:session-items
       - run: npm run test:release
-      - run: npm run test:taskbar-ui
-      - run: npm run test:meetings-recorder
-      - run: npm run test:meetings-ui
       - run: npm run test:network
       - run: npm run test:noise
       - run: npm run test:terminal-viewers
@@ -67,9 +63,6 @@ jobs:
       - run: npm run test:files
       - run: npm run test:mobile-files
       - run: npm run test:ports-list
-      - run: npm run test:ports-app
-      - run: npm run test:links-app
-      - run: npm run test:files-app
       - run: npm run test:web-link
       - run: npm run test:phone-invites
       - run: npm run test:mobile-provider
@@ -92,13 +85,43 @@ jobs:
       - run: npm run test:live-mode-resilience
       - run: npm run test:live-mode-fixes
       - run: npm run test:live-mode-remote
-      - run: npm run test:live-mode-ui
-      - run: npm run test:live-mode-fix-ui-electron
-      - run: npm run test:live-mode-bridge-ui
       - name: Package (unpacked, no installer)
         run: npx electron-builder --win --dir --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+  # The tests that open windows and click in them. Beside the others, and each one whatever became of the one before:
+  # a slow machine that trips one of them hides nothing else.
+  check-windows-ui:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run test:git-ui
+      - run: npm run test:taskbar-ui
+        if: ${{ !cancelled() }}
+      - run: npm run test:meetings-recorder
+        if: ${{ !cancelled() }}
+      - run: npm run test:meetings-ui
+        if: ${{ !cancelled() }}
+      - run: npm run test:ports-app
+        if: ${{ !cancelled() }}
+      - run: npm run test:links-app
+        if: ${{ !cancelled() }}
+      - run: npm run test:files-app
+        if: ${{ !cancelled() }}
+      - run: npm run test:live-mode-ui
+        if: ${{ !cancelled() }}
+      - run: npm run test:live-mode-fix-ui-electron
+        if: ${{ !cancelled() }}
+      - run: npm run test:live-mode-bridge-ui
+        if: ${{ !cancelled() }}
 
   # Linux (experimental): the same checks that do not need Windows or a display, and an unpacked build. node-pty is
   # rebuilt for Electron's ABI, as `npm run setup:linux` does locally.

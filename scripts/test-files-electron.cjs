@@ -758,8 +758,11 @@ async function main() {
   say(`folder: tree (${treeOf(tree).length} entries) arrived equal; "${treeRow.detail}"`);
 
   // ---------- 6. upload with the other arrow, onto a name that is taken there ----------
-  await u.rowThere("left", "taken.txt");
+  // The folder that has just come moves the rows under it down: clicked before that, another file would be sent.
+  await u.rowThere("left", "tree");
+  await listed("left");
   await u.click("__ft.row('left', 'taken.txt')", "taken.txt here");
+  assert.deepEqual(await selected("left"), ["taken.txt"]);
   await u.click(`document.querySelector('#filesView [data-send="right"]')`, "▶");
   const up = await u.queueRow("taken.txt", r => r.state === "done", "the upload ends");
   assert.equal(up.route, `FILES-APP (${await u.t("term.thisComputer")}) → H-FILES`, "the queue row says from this computer to H");
