@@ -39,6 +39,7 @@ function createSendText({ terminals, liveSessions }) {
     // Looked at again after the answer: the tab may have been taken while it was awaited.
     if (typingInto.has(tabId) || !await isReady(tabId) || typingInto.has(tabId)) throw new HostError("agentNotReady");
     typingInto.add(tabId);
+    const wasFree = terminals.hasDraft?.(tabId) === false, typedAt = terminals.getTypedAt?.(tabId);
     let onLine = false;
     try {
       terminals.type(tabId, line);
@@ -51,7 +52,7 @@ function createSendText({ terminals, liveSessions }) {
       typingInto.delete(tabId);
       // The text went in and its Enter did not: it sits on the line unsent, and the line counts as holding a draft
       // (typed.js) - nothing more is typed onto it by itself.
-      if (onLine) terminals.setDraft(tabId);
+      if (onLine) terminals.setDraft(tabId, { own: wasFree && terminals.getTypedAt?.(tabId) === typedAt });
     }
   }
   return { tabOfSession, isReady, toLine, typeLine };

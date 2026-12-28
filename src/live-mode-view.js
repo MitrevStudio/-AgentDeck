@@ -649,6 +649,20 @@ function terminalText(id, wanted, max) {
   }
   return { ...paneOf(id), lines: lines.length, text: lines.join("\n"), truncated: cut || undefined, alternateScreen: buf.type === "alternate" || undefined };
 }
+// What stands unsent on the prompt line of the agent in a terminal (shared/prompt-line.js), or null: not to be told.
+function promptLine(id) {
+  const tv = termViews.get(id) || refuse("That terminal has no pane in the window.");
+  const buf = tv.term.buffer.active, rows = [];
+  for (let r = Math.max(0, buf.length - 260); r < buf.length; r++) {
+    const line = buf.getLine(r), cells = [];
+    for (let x = 0; x < (line?.length || 0); x++) {
+      const c = line.getCell(x);
+      if (c.getWidth()) cells.push({ ch: c.getChars(), dim: Boolean(c.isDim()), inverse: Boolean(c.isInverse()) });
+    }
+    rows.push({ cells });
+  }
+  return readPromptLine(rows);
+}
 const resultOf = item => (item.p
   ? { kind: "project", name: item.p.name, path: item.p.path, computer: computerName(item.p.node) || undefined }
   : { kind: "session", title: str(item.s.title, 160), sessionId: item.s.id, agent: item.s.agent, project: ownerProject(data.projects, item.s.cwdN)?.name || "", computer: computerName(item.s.node) || undefined, running: Boolean(liveOf(item.s)) || undefined });
@@ -656,6 +670,7 @@ const resultOf = item => (item.p
 const COMMANDS = {
   screen: { run: describeScreen },
   "terminal.text": { run: a => terminalText(str(a.term, 64), Math.min(TEXT_LINES, Math.max(1, Number(a.lines) || 40)), Math.min(TEXT_MAX, Math.max(200, Number(a.max) || TEXT_MAX))) },
+  "terminal.prompt": { run: a => promptLine(str(a.term, 64)) },
   "live.compact": { run: a => ({ liveMode: !lm.open ? "off" : setCompact(a.on !== false) ? "compact" : "full" }) },
   "sidebar.tab": { show: true, run(a) {
     const tab = a.tab === "git" ? "git" : "projects";

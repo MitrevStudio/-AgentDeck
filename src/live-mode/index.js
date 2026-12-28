@@ -139,7 +139,9 @@ function initLiveMode(m = {}) {
     const timer = typeof m.pollTimer === "function" ? { setTimer: m.pollTimer } : {};
     const watcher = createWatcher({ liveSessions: () => host.liveSessions(), remoteLive: () => m.remoteLive?.() || null, sessionsData, now, ...timer });
     const answers = createAnswers({ host, links });
-    const input = createInput({ host, links, terminals, watcher, now, ...timer });
+    const input = createInput({ host, links, terminals, watcher, now, ...timer,
+      // What the prompt line of an agent holds, as the window drew it; nobody to ask while the window is closed.
+      readLine: term => (ui?.available?.() ? ui.call("terminal.prompt", { term }, { timeout: 1500 }) : null) });
     const toolDeps = {
       host, served: m.served, links, app, prefs: m.prefs, meetings: m.meetings?.api || null, ui,
       // Not there until voice has started, and never where voice does not run: asked for when a tool needs it.

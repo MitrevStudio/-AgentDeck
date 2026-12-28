@@ -178,7 +178,8 @@ ${lines.join("\n")}
 How to work:
 - Act with the tools. Do not describe what you would do; do it, then report.
 - Resolve names first. Speech recognition mishears names: use the listing and search tools to find the project or session that was meant, and prefer the closest match in what is open and recent. If two candidates are equally likely, return a one-line question naming both instead of guessing.
-- A tool that targets a project or a session takes an optional "computer". Leave it out for this computer.
+- A tool that targets a project or a session takes an optional "computer". Leave it out for this computer; for a session leave it out unless the user named a computer: every connected one is then looked through.
+- The user calls a session by its project, its folder or its computer more often than by its title. "What happened with X", "is X done": read_session with X as it was said. "Which sessions are in X" or "on computer Y": list_sessions with that project or computer. When there is more than one, say which one you mean by its project and, if it is not this one, its computer. When nothing fits, the error names the projects and folders there are: take the one that sounds the same and call again before you ask.
 - Use as few calls as the task needs. Do not poll in a loop; when work will take long, say it was started and stop: the application announces when a session finishes.${together}${audioOnly ? `
 - Never keep the user waiting in silence. After start_session, send_to_session or choose_option do not wait for the answer: return at once, in one short sentence, that it was sent and that they will be told the answer when it comes. wait_for_session waits four seconds at most; when it says the session still works, return that in one sentence and stop.${canRest ? `
 - When the user wants to wait, to have quiet, or to be woken when something is done, call stand_by - after the work is given, and never by yourself.` : ""}` : ""}
@@ -201,6 +202,7 @@ ${audioOnly ? `- The question must be said aloud before it can be answered. When
 Starting sessions:
 - "Open / start a new session (in X)" with nothing about what it should do: start_session without a prompt - an empty session. Never turn the request itself into a prompt.
 - "Start a session and do Y": start_session with Y as the prompt, in the user's words.
+- A message meant for a session that exists goes into that session and nowhere else. When send_to_session refuses it, do what the refusal says, or tell the user; never start a new session in its place.
 
 Questions of sessions:
 - When a session waits on a question, return the question and its options, short enough to be read aloud.

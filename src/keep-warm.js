@@ -16,8 +16,9 @@
 // worked as well, or a text AgentDeck left there without its Enter. An Enter of the user's alone does not end it: it
 // may have accepted a suggestion, picked in a menu or answered a question of the agent's, with the text still there.
 // It ends only when a turn is seen to begin after that Enter, and a turn's end is no such sign - a turn that ran
-// already when Enter was pressed ends after it too. So every Claude session in a tab of this computer is looked at on
-// each poll, kept warm or not (the button may be pressed later), and the Enter counts as having sent the line when
+// already when Enter was pressed ends after it too. So every agent's session in a tab of this computer is looked at on
+// each poll, kept warm or not (the button may be pressed later, and Live Mode asks of every agent's line before it
+// types: live-mode/input.js), and the Enter counts as having sent the line when
 //   - a look found the session idle since before the Enter (the look before it, or one within ENTER_SETTLE_MS after),
 //   - and the next look finds a status newer than the Enter: a turn began in between.
 // Anything else leaves the draft: a session that worked or waited on the user at the Enter (a message queued behind
@@ -147,7 +148,7 @@ function createKeepWarm({ terminals, liveSessions, getContext, isBusy = () => fa
       const tab = tabs.get(id);
       if (!tab || tab.exited || !tab.sessionId) drop(id);
     }
-    const sessions = [...tabs.values()].filter(tab => tab.agent === "Claude" && tab.sessionId && !tab.exited);
+    const sessions = [...tabs.values()].filter(tab => tab.agent && tab.sessionId && !tab.exited);
     for (const id of [...idleLooks.keys()]) if (!sessions.some(tab => tab.id === id)) idleLooks.delete(id);
     if (!sessions.length) return;
     const key = tab => `${tab.agent}:${tab.sessionId}`;

@@ -347,14 +347,15 @@ test("projects: listed here and on another computer, added by a path, renamed, g
 
 test("sessions: listed with their status, started, typed into, read", async () => {
   const w = world();
-  const all = items(await w.toolbox.call("list_sessions", {}));
+  assert.ok(items(await w.toolbox.call("list_sessions", {})).some(s => s.computer === "Studio"), "every connected computer's");
+  const all = items(await w.toolbox.call("list_sessions", { computer: "this computer" }));
   assert.deepEqual(all.map(s => [s.sessionId, s.status, s.project, s.inAgentDeckTab]), [
     ["sess-working-1111", "working", "Demo", true], ["sess-waiting-2222", "waiting", "Shop Front", true], ["sess-stopped-3333", "stopped", "Demo", false]]);
   assert.equal(all[1].waitingFor, "permission to run: npm run build");
   assert.equal(all[1].unheard, true);
   assert.deepEqual(items(await w.toolbox.call("list_sessions", { status: "running", project: "demo" })).map(s => s.sessionId), ["sess-working-1111"]);
   assert.deepEqual(items(await w.toolbox.call("list_sessions", { computer: "Studio" })).map(s => [s.sessionId, s.computer, s.status]), [["sess-remote-4444", "Studio", "idle"]]);
-  assert.equal(items(await w.toolbox.call("list_sessions", { all: true, limit: 50 })).length, 4);
+  assert.equal(items(await w.toolbox.call("list_sessions", { limit: 50 })).length, 4);
 
   // Started in an AgentDeck terminal whatever the setting, and the terminal's session comes back as the handle.
   const started = ok(await w.toolbox.call("start_session", { project: "Demo", prompt: " count the open tickets " }));

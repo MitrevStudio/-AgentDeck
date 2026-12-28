@@ -68,7 +68,7 @@
     "test:live-mode-security": "node scripts/test-live-mode-security.js",
     "test:live-mode-lifecycle": "node scripts/test-live-mode-lifecycle-main.js",
     "test:live-mode-resilience": "node scripts/test-live-mode-resilience.js",
-    "test:live-mode-fixes": "node scripts/test-live-mode-fix-consent.js && node scripts/test-live-mode-fix-engine.js && node scripts/test-live-mode-fix-ui.js && node scripts/test-live-mode-confirm-policy.js && node scripts/test-live-mode-perf.js && node scripts/test-live-mode-standby-end.js",
+    "test:live-mode-fixes": "node scripts/test-live-mode-existing-session.js && node scripts/test-live-mode-find-session.js && node scripts/test-live-mode-fix-consent.js && node scripts/test-live-mode-fix-engine.js && node scripts/test-live-mode-fix-ui.js && node scripts/test-live-mode-confirm-policy.js && node scripts/test-live-mode-perf.js && node scripts/test-live-mode-standby-end.js",
     "test:live-mode-remote": "node scripts/test-live-mode-remote.js && node scripts/test-live-mode-remote-link.js && node scripts/test-live-mode-watch.js",
     "test:live-mode-fix-ui-electron": "node scripts/test-live-mode-fix-ui-electron.cjs",
     "test:live-mode-ui": "node scripts/test-live-mode-ui-electron.cjs",

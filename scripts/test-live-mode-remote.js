@@ -96,8 +96,8 @@ test("the desktop's prompts are what they were, to the byte; the phone's speak o
   const tools = ["show", "dismiss", "open_tools", "use_tool", "confirm_action"].map(name => ({ name, area: "core" }));
   assert.equal(sha(voiceInstructions({}, { tools, areas })), "03d1615336201c51cd05ffc7394379b7347f22c51de243818327d71a19add138");
   assert.equal(sha(voiceInstructions({ language: "Bulgarian" }, { tools: [{ name: "list_sessions", area: "sessions" }, { name: "zap", area: "other" }] })), "da86d7fa9d82d430614c513cea4b4c408fed03dd7985af430689b856bdd96d6f");
-  assert.equal(sha(backendInstructions({ parallelToolCalls: true }, { tools, areas })), "0b9bd435b5194619997a5345458820ef546f174df6c3e02ffa01ef0044ec4c50");
-  assert.equal(sha(backendInstructions({}, { tools: [] })), "3dc64166bb6682ffdd84e2db2ba80ce523c391af1c5f121a578ad553f66785f6");
+  assert.equal(sha(backendInstructions({ parallelToolCalls: true }, { tools, areas })), "336701b0137ac52ab12ab053ccfef3c09af76569890afcdd88fadb3906b7613b");
+  assert.equal(sha(backendInstructions({}, { tools: [] })), "17fabf06932008f00ae76abf9b39f6ea48968913c3c57c543fe959f68b897a9b");
   const heard = voiceInstructions({}, { tools, areas, audioOnly: true }), done = backendInstructions({}, { tools, areas, audioOnly: true });
   assert.notEqual(heard, voiceInstructions({}, { tools, areas }));
   for (const text of [heard, done]) assert.doesNotMatch(text, /on the screen now|it is on (the|their) screen|\bshow\(|dismiss/i);
@@ -792,7 +792,7 @@ test("no tool speaks to a phone of a screen before the user or a shared micropho
   const SEEN = /(?:text|answer|card)s? [^.]*on the right\b|on (?:the|their) screen\b|the user (?:can )?sees?\b|user can see|as the user sees|user to look|looking at|in front of the user|hear or see|Live Mode (?:is still on|stays on|may be holding|holds)|open microphone|you are the voice|will be in the recording|user (?:presses|chooses|scans)|the dialog is open|on your screen|\bclick|show me/i;
   for (const tool of box(true).list({ all: true })) assert.doesNotMatch(JSON.stringify([tool.description, tool.parameters]), SEEN, tool.name);
   const sha = s => crypto.createHash("sha256").update(s).digest("hex");
-  assert.equal(sha(JSON.stringify(box(false).list({ all: true }))), "57872bf6951cd5a0a1746e6269959d1b706171ccbe8aa91f26aa4a9d48a71afc", "the desktop's definitions, to the byte");
+  assert.equal(sha(JSON.stringify(box(false).list({ all: true }))), "650252a6b80690a87fdcfccd3fa453a09a7f1d626c3263ab987a98f11a29ef4d", "the desktop's definitions, to the byte");
   // The fixed sentences of results and errors: each that speaks so has another for a phone on its line.
   const dir = path.join(__dirname, "..", "src", "live-mode", "tools");
   for (const f of fs.readdirSync(dir)) {

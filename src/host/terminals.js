@@ -137,8 +137,9 @@ function createTerminals({ userDataDir, onData, onExit, onChange, onResize = () 
   // ---------- the registry: how to reach each running terminal again ----------
   const getEntryFile = id => path.join(registryDir, `${id}.json`);
   const getMeta = x => ({ cwd: x.cwd, title: x.title, agent: x.agent, sessionId: x.sessionId, agentOnly: x.agentOnly, codexLog: x.codexLog, pid: x.pid, owner: x.owner });
+  // draft: whether the program's line may hold something unsent (typed.js), for the next start (restore).
   function saveEntry(terminal) {
-    const entry = { id: terminal.id, pid: terminal.pid, token: terminal.token, createdAt: terminal.createdAt, meta: getMeta(terminal) };
+    const entry = { id: terminal.id, pid: terminal.pid, token: terminal.token, createdAt: terminal.createdAt, draft: terminal.draft === true, meta: getMeta(terminal) };
     atomicFile.write(getEntryFile(terminal.id), JSON.stringify(entry)).catch(e => console.error("Saving a terminal failed:", e.message));
   }
   // Gone at once as well as in turn: a terminal stopped just before quitting ("Stop all terminals and quit") must not
@@ -350,9 +351,10 @@ function createTerminals({ userDataDir, onData, onExit, onChange, onResize = () 
         id: entry.id, pid: entry.pid, token: entry.token, cwd: meta.cwd, title: str(meta.title) || path.basename(meta.cwd),
         agent: str(meta.agent), sessionId: str(meta.sessionId), agentOnly: meta.agentOnly === true, codexLog: str(meta.codexLog), owner: str(meta.owner), createdAt
       });
-      // What was typed into it before this start is not known: its line may hold something unsent (hasDraft), until
-      // the user empties it, or a turn is seen to begin after an Enter of theirs (typed.js).
-      terminal.draft = true;
+      // Only AgentDeck types into it, so its line is as the last one left it. An entry that does not say (an earlier
+      // version's): it may hold something unsent (hasDraft), until the user empties it, or a turn is seen to begin
+      // after an Enter of theirs (typed.js).
+      terminal.draft = entry.draft !== false;
       terminals.set(entry.id, terminal);
       try {
         await attachPipe(terminal, 0);
@@ -404,7 +406,7 @@ function createTerminals({ userDataDir, onData, onExit, onChange, onResize = () 
   // getTypedAt (typing only), hasDraft (the line may hold something unsent - typed while the agent still worked as
   // well, or left there by AgentDeck without its Enter: setDraft; keep-warm.js types nothing onto such a line),
   // getEnterAt and settleEnter (the Enter that may have sent the draft, until a turn is seen to follow it or not).
-  const { note: noteTyped, ...typed } = createTyped(id => terminals.get(id));
+  const { note: noteTyped, ...typed } = createTyped(id => terminals.get(id), saveEntry);
   function input(id, data) {
     noteTyped(id, data);
     type(id, data);

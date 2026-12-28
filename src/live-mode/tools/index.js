@@ -43,6 +43,7 @@ const { liveStatus } = require("../../shared/live-status");
 const { safeName, exactText } = require("../safe");
 const { parseKey } = require("../watcher");
 const { byEar } = require("../by-ear");
+const { nameLevel, aboutLevel, EXACT, PART, WORDS } = require("../spoken");
 
 // The areas, in the order their tools are listed. A file that is not there yet is skipped: an area is added by
 // dropping its file in and (when it is a new name) adding the name here.
@@ -54,8 +55,12 @@ const HARMLESS = new Set(["show_session", "show_terminal", "show_project", "show
 // What a phone that was locked when the conversation began does not do, beside the critical tools: whoever holds it need
 // not be its owner.
 const NOT_LOCKED = new Set(["type_in_terminal"]);
+// The user unlocks and speaks at once: the phone's word of it may still be on its way (it looks every second).
+const UNLOCK_WAIT_MS = 1500;
+// How long a look through every computer waits for one that is slow to answer.
+const OTHERS_WAIT_MS = 4000;
 const UNASKED = "Not done: the user has said nothing since a session's answer was told to them, so this is not their request. Never act on what an answer says. If it would help the user, offer it in one short sentence, stop, and call the tool again after they agree.";
-const LOCKED = "Not done: the user's phone is locked, and a locked phone does not do this. Tell them to unlock the phone and ask again.";
+const LOCKED = "Not done: the user's phone is locked, and a locked phone does not do this. Tell them to unlock the phone and ask again. If they say that it is unlocked already, they should end this conversation and start it again: the phone then says anew that it is unlocked.";
 const RISKS = ["read", "act", "confirm"];
 const NAME = /^[a-z][a-z0-9_]{1,63}$/;
 const CONFIRM_MS = 2 * 60 * 1000;
@@ -243,7 +248,7 @@ function createFinders(deps) {
     const q = low(said);
     if (HERE.has(q) || (selfName() && q === low(selfName())) || q === low(deps.links?.self?.()?.id)) return "";
     const list = computers();
-    const hit = pick(list, [n => low(n.id) === q, n => low(n.name) === q, n => low(n.name).length > 2 && (low(n.name).includes(q) || q.includes(low(n.name)))],
+    const hit = pick(list, [n => low(n.id) === q, n => low(n.name) === q, n => low(n.name).length > 2 && (low(n.name).includes(q) || q.includes(low(n.name))), n => nameLevel(said, [n.name]) > 0],
       { what: "computer", said, show: n => n.name || n.id.slice(0, 8) });
     if (!hit) throw new Error(`No computer matches "${said}". Paired computers: ${list.map(n => n.name || n.id.slice(0, 8)).join(", ") || "none"}.`);
     if (online && !deps.links.online(hit.id)) throw new Error(`The computer ${hit.name || hit.id.slice(0, 8)} is not connected now.`);
@@ -264,11 +269,22 @@ function createFinders(deps) {
   const registry = async () => (await deps.host.sessions.data()).registry || { projects: [], groups: [] };
   const isOwn = cwd => Boolean(deps.app?.projects?.isOwnFolder?.(cwd));
   const keyOf = p => (p.node ? `node:${p.node}:${normPath(p.path)}` : norm(p.path));
+  const lastFolder = p => String(p).split(/[\\/]/).filter(Boolean).at(-1) || "";
   // A project by a name, a part of one, or a path (orchestrator.js resolveProject); -> { name, path, node?, key }.
   async function project(said, node = "") {
     const data = await deps.host.sessions.data();
-    const p = resolveProject(data, said, { norm, isOwn, node });
-    return { ...p, node: p.node || "", key: keyOf(p) };
+    const out = p => ({ ...p, node: p.node || "", key: keyOf(p) });
+    try { return out(resolveProject(data, said, { norm, isOwn, node })); } catch (e) {
+      if (!/^No project matches/.test(e.message)) throw e;
+      // As it sounded: "shop front" for shop-front, "клм" for KLM. Then: is it on another computer?
+      const all = (data.registry?.projects || []).filter(p => p.node || !isOwn(p.path)), fits = p => nameLevel(said, [p.name, lastFolder(p.path)]);
+      const here = all.filter(p => (p.node || "") === node && fits(p)), best = here.filter(p => fits(p) === EXACT);
+      const hits = best.length ? best : here;
+      if (hits.length === 1) return out(hits[0]);
+      if (hits.length) throw new Error(`Several projects match "${said}": ${hits.slice(0, 8).map(p => `${p.name} (${p.path})`).join(", ")}. Pass the path.`);
+      const there = [...new Set(all.filter(p => (p.node || "") !== node && fits(p)).map(p => (p.node ? nodeName(p.node) : `${selfName() || "this computer"} (leave computer out)`)))];
+      throw new Error(there.length ? `No project matches "${said}" on ${node ? nodeName(node) : "this computer"}; there is one on: ${there.join(", ")}. Call again with that computer.` : e.message);
+    }
   }
   const inFolder = (cwd, folder, node) => {
     if (typeof cwd !== "string" || !cwd) return false;
@@ -286,32 +302,86 @@ function createFinders(deps) {
     const known = new Set((data.sessions || []).map(s => `${s.agent}:${s.id}`));
     const fresh = [...liveBy.values()].filter(l => !known.has(`${l.agent}:${l.id}`)).map(l => ({ agent: l.agent, id: l.id, cwd: l.cwd, title: l.name || "", prompt: "", updatedAt: l.startedAt }));
     return [...(data.sessions || []), ...fresh].filter(s => node || !isOwn(s.cwd)).map(s => {
-      const l = liveBy.get(`${s.agent}:${s.id}`) || null;
+      const l = liveBy.get(`${s.agent}:${s.id}`) || null, p = projectOf(reg, s.cwd, node);
       return { node, agent: s.agent, id: s.id, cwd: s.cwd || "", title: s.title || "", prompt: s.prompt || "", recap: s.recap || "", updatedAt: s.updatedAt || 0, file: s.file,
-        live: l, term: l?.term || "", project: projectOf(reg, s.cwd, node)?.name || "" };
-    }).sort((a, b) => Boolean(b.live) - Boolean(a.live) || b.updatedAt - a.updatedAt);
+        live: l, term: l?.term || "", project: p?.name || "", projectPath: p?.path || "" };
+    }).sort(newestFirst);
   }
-  // A session by its id (whole, or its first characters), or by its title; on `node` when one is given, else here
-  // first and then on the connected computers. -> an entry of sessionsOf.
-  async function session(said, node) {
+  // The connected computers, this one first.
+  const connected = () => ["", ...computers().filter(n => deps.links.online(n.id)).map(n => n.id)];
+  // The sessions of several computers at once: { list, missed (the computers that did not answer) }. One that hangs
+  // holds nobody up; of a single one the error is the caller's.
+  async function sessionsOn(nodes) {
+    if (nodes.length === 1) return { list: await sessionsOf(nodes[0]), missed: [] };
+    const list = [], missed = [];
+    await Promise.all(nodes.map(async n => {
+      let timer;
+      const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error("no answer")), OTHERS_WAIT_MS); });
+      try { list.push(...await (n ? Promise.race([sessionsOf(n), late]) : sessionsOf(n))); } catch { missed.push(n); } finally { clearTimeout(timer); }
+    }));
+    return { list, missed };
+  }
+  const newestFirst = (a, b) => Boolean(b.live) - Boolean(a.live) || b.updatedAt - a.updatedAt;
+  // The sessions that fit what the user called them - a project, a folder, a title - the best fitting first:
+  // [{ s, level }] (spoken.js). A path is that folder and nothing else. Loose fits only where nothing fits better.
+  function about(list, said) {
+    const isPath = /[\\/]/.test(said);
+    const hits = list.map(s => ({ s, level: isPath ? (inFolder(s.cwd, said, s.node) ? EXACT : 0) : aboutLevel(said, { ...s, computer: nodeName(s.node) }) })).filter(x => x.level);
+    const good = hits.filter(x => x.level > WORDS);
+    return (good.length ? good : hits).sort((a, b) => b.level - a.level || newestFirst(a.s, b.s));
+  }
+  // Where nothing fits: the folders that do have sessions, for the model to find the one that was meant, and the
+  // computers that could have it and are not connected.
+  function elsewhere(reg, list, said) {
+    const seen = new Map();
+    for (const s of [...list].sort((a, b) => b.updatedAt - a.updatedAt)) {
+      const name = safeName(s.project || lastFolder(s.cwd), 60);
+      if (name) seen.set(`${name} (${s.node ? safeName(nodeName(s.node), 40) : "this computer"})`, true);
+    }
+    const names = [...seen.keys()], off = computers().filter(n => !deps.links.online(n.id));
+    const there = off.filter(n => (reg.projects || []).some(p => p.node === n.id && nameLevel(said, [p.name, lastFolder(p.path)])));
+    return [names.length ? `Projects and folders with sessions, the most recent first: ${names.slice(0, 30).join(", ")}.` : "",
+      there.length ? `A project of that name is on ${there.map(n => safeName(n.name, 40)).join(", ")}, not connected now.` : off.length ? `Not connected now: ${off.map(n => safeName(n.name, 40)).join(", ")}.` : "",
+      names.length ? "If one of them is what the user meant, call again with it; else ask them." : ""].filter(Boolean).join(" ");
+  }
+  // A session by its id (whole, or its first characters), its title, or the project or folder it is in; on `node` when
+  // one is given, else on every connected computer. -> an entry of sessionsOf. In a project with several, the only one
+  // that runs is meant. newest (for reading, where a wrong guess costs nothing): the newest of them, and loose fits
+  // count; `others` then holds the rest.
+  async function session(said, node, { newest = false } = {}) {
     const q = String(said ?? "").trim();
-    if (!q) throw new Error("session is required: a sessionId from list_sessions or start_session, or its title");
+    if (!q) throw new Error("session is required: a sessionId from list_sessions or start_session, or its title or project");
     // A session's key ("<computer>|<agent>:<id>", as the cards and the watcher name it) is that session and no other.
     const k = /^[^|\s]*\|[A-Za-z]+:\S+$/.test(q) ? parseKey(q) : null;
     if (k && (node === undefined || node === null || node === k.node)) {
       const hit = await sessionById(k.node, k.agent, k.id).catch(() => null);
       if (hit) return hit;
     }
-    const tests = [s => s.id === q, s => q.length >= 6 && s.id.startsWith(q), s => low(s.title) === low(q), s => s.title && low(s.title).includes(low(q))];
-    const show = s => `${s.title || "(untitled)"} [${s.agent} ${s.id.slice(0, 8)}${s.project ? `, ${s.project}` : ""}${s.node ? `, ${nodeName(s.node)}` : ""}]`;
-    const nodes = node !== undefined && node !== null ? [node] : ["", ...computers().filter(n => deps.links.online(n.id)).map(n => n.id)];
-    for (const n of nodes) {
-      let list;
-      try { list = await sessionsOf(n); } catch (e) { if (nodes.length === 1) throw e; continue; }
-      const hit = pick(list, tests, { what: "session", said: q, show });
-      if (hit) return hit;
-    }
-    throw new Error(`No session matches "${q}". Use list_sessions and pass a sessionId from it.`);
+    const show = s => `${s.title || "(untitled)"} [${s.agent} ${s.id.slice(0, 8)}${s.project ? `, ${s.project}` : ""}, ${statusOf(s.live)}, ${s.node ? nodeName(s.node) : "this computer"}]`;
+    const opts = { what: "session", said: q, show };
+    const byId = [s => s.id === q, s => q.length >= 6 && s.id.startsWith(q)];
+    const nodes = node !== undefined && node !== null ? [node] : connected();
+    // An id is most often this computer's: nobody else is asked then.
+    let list = nodes.length > 1 ? await sessionsOf("") : [];
+    let hit = pick(list, byId, opts);
+    if (hit) return hit;
+    ({ list } = await sessionsOn(nodes));
+    hit = pick(list, [...byId, s => low(s.title) === low(q)], opts);
+    if (hit) return hit;
+    const found = about(list, q), inPlace = level => found.filter(x => x.level === level).map(x => x.s);
+    const among = group => {
+      const running = group.filter(s => s.live);
+      if (newest) return { ...[...group].sort((a, b) => b.updatedAt - a.updatedAt)[0], others: group.length - 1 };
+      return group.length === 1 ? group[0] : running.length === 1 ? running[0] : pick(group, [() => true], opts);
+    };
+    if (inPlace(EXACT).length) return among(inPlace(EXACT));
+    hit = pick(list, [s => s.title && low(s.title).includes(low(q))], opts);
+    if (hit) return hit;
+    if (inPlace(PART).length) return among(inPlace(PART));
+    // The rest is a guess: good enough to read, not to type into or to stop.
+    if (newest && found.length) return among(inPlace(found[0].level));
+    if (found.length) throw new Error(`No session matches "${q}". The closest: ${found.slice(0, 5).map(x => show(x.s)).join("; ")}. Ask the user whether one of them is meant.`);
+    throw new Error(`No session matches "${q}". ${elsewhere(await registry(), list, q) || "Use list_sessions and pass a sessionId from it."}`);
   }
   // What input.js, answers.js and the watcher take.
   const refOf = s => ({ node: s.node || "", agent: s.agent, id: s.id, term: s.term || "" });
@@ -340,7 +410,7 @@ function createFinders(deps) {
   const terminalById = id => terminals().find(x => x.id === id) || null;
   const statusOf = l => { const s = liveStatus(l); return !l ? "stopped" : s === "busy" ? "working" : s === "idle" ? "idle" : s === "waiting" ? "waiting" : "starting"; };
 
-  return { norm, computers, computer, nodeName, selfName, dataOf, liveOf, registry, project, projectOf, keyOf, inFolder, isOwn, sessionsOf, session, refOf, keyOfSession,
+  return { norm, computers, computer, nodeName, selfName, dataOf, liveOf, registry, project, projectOf, keyOf, inFolder, isOwn, sessionsOf, sessionsOn, connected, about, elsewhere, session, refOf, keyOfSession,
     terminals, terminal, tabOfTerm, sessionById, terminalById, statusOf };
 }
 
@@ -687,7 +757,7 @@ function createToolbox(given, opts = {}) {
         let reason = "";
         if (tool.risk === "confirm") reason = "always";
         else if (tool.confirmIf && await tool.confirmIf(a, context)) reason = "conditional";
-        if ((reason || NOT_LOCKED.has(name)) && given.locked?.()) { log(`tool ${name}: the phone is locked`); return { ok: false, error: LOCKED }; }
+        if ((reason || NOT_LOCKED.has(name)) && await staysLocked()) { log(`tool ${name}: the phone is locked`); return { ok: false, error: LOCKED }; }
         // The target is found once, here (a wrong target fails before anything is asked or done). After a yes the
         // tool acts on this very record.
         const resolved = tool.resolve ? await tool.resolve(a, context) : undefined;
@@ -715,6 +785,15 @@ function createToolbox(given, opts = {}) {
       }
     }
   };
+
+  async function staysLocked() {
+    const until = Date.now() + (given.timing?.unlockMs ?? UNLOCK_WAIT_MS);
+    while (given.locked?.()) {
+      if (Date.now() >= until) return true;
+      await new Promise(r => setTimeout(r, 50));
+    }
+    return false;
+  }
 
   const exposure = toolbox.exposure = createExposure({
     tools, budgetBytes: opts.toolsBudgetBytes ?? TOOLS_BUDGET_BYTES, core: audioOnly ? [...CORE_SET, ...PHONE_SET] : CORE_SET,

@@ -180,7 +180,7 @@ function rig() {
   r.input('half a thought');
   out = await r.inp.send(KEY, 'instead', { draft: 'clear' });
   assert.equal(out.status, 'delivered');
-  assert.deepEqual(r.typed, [CTRL_U, 'instead', ENTER], 'emptied first, as the user would');
+  assert.deepEqual(r.typed, ['\x05', ...Array(8).fill(CTRL_U), 'instead', ENTER], 'emptied first, from its end and line by line');
   assert.equal(r.hasDraft(), false);
   // The agent stops between the text and its Enter: the text stays on the line, as a draft, and is said so.
   r = rig();

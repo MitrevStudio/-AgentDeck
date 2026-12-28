@@ -23,8 +23,10 @@
 //     a new message;
 //   - never onto a line that may hold something of the user's (host/typed.js hasDraft; keep-warm.js keeps the same
 //     rule): refused with "draft" - or, as the caller chooses, queued until the draft is gone ({ draft: "queue" })
-//     or sent after the line is emptied with Ctrl+U ({ draft: "clear" }: the user said so). A paired computer does
-//     not tell of its drafts: there the text goes as the phone's would.
+//     or sent after the line is emptied, Ctrl+E and Ctrl+U ({ draft: "clear" }: the user said so). A paired computer does
+//     not tell of its drafts: there the text goes as the phone's would. Before anything is refused the line is looked
+//     at (readLine): one that is seen to be empty is taken for empty, and what stands on one that is not comes with
+//     the refusal (unsent). A text AgentDeck itself left there without its Enter goes without a question.
 // choose: only while the session is "waiting", and only when `expect` - what was read out (answers.js ask.expect, or
 // the waitingFor text) - is still what it waits for; one prompt answered for another is what this prevents.
 const { liveStatus } = require("../shared/live-status");
@@ -34,6 +36,11 @@ const { toRef } = require("./watcher");
 
 const RETRY_MS = 2000;
 const KEY_DELAY_MS = 150;
+// Ctrl+U empties to the start of the line only, and pressed again goes on to the line above: a draft of several lines
+// takes several. On an empty line it does nothing.
+const SCREEN_BEHIND_MS = 1000;
+const UNSENT_MAX = 2000;
+const CLEAR_PRESSES = 8, CLEAR_DELAY_MS = 30, CLEAR_LOOKS = 5;
 const HOLD_AFTER_SEND_MS = 3000;
 const MAX_QUEUED = 5;
 const MAX_AGE_MS = 30 * 60 * 1000;
@@ -46,9 +53,9 @@ const REASONS = {
   busy: "The agent is working; the message goes when it is done.",
   starting: "The agent has not reported a state yet; the message goes when it is ready.",
   waiting: "The session waits for an answer to its own question; answer that first.",
-  draft: "There is unsent text on the session's line.",
+  draft: "There may be unsent text on the session's line.",
   leftOnLine: "The agent stopped before the message could be submitted; the text was left on its line.",
-  terminalTooOld: "The terminal was started by an older version; reopen it before sending automatically.",
+  terminalTooOld: "The agent was started by hand in a shell's terminal (or by an older version), where a message could land in the shell; stop the session and resume it before sending to it.",
   offline: "That computer is offline.",
   queueFull: "Too many messages already wait for this session.",
   expired: "The message waited too long and was dropped.",
@@ -68,7 +75,7 @@ const KEYS = {
   enter: "\r", esc: "\x1b", escape: "\x1b", up: "\x1b[A", down: "\x1b[B", right: "\x1b[C", left: "\x1b[D", tab: "\t", shifttab: "\x1b[Z",
   space: " ", y: "y", n: "n", yes: "y", no: "n"
 };
-const ESC = "\x1b", CTRL_U = "\x15";
+const ESC = "\x1b", CTRL_E = "\x05", CTRL_U = "\x15";
 
 const result = (status, reason = "", more = {}) => ({ ok: status !== "refused", status, reason, message: reason ? REASONS[reason] || reason : "", ...more });
 const refused = (reason, more) => result("refused", reason, more);
@@ -108,7 +115,7 @@ function keysOf(option) {
 // sessions of paired computers; terminals: the host's (getTabs, type, input, hasDraft, close); watcher: watcher.js,
 // for the word that a session is free; now(), setTimer(fn, ms) -> what stops it.
 function createInput({ host, links = null, terminals = host?.terminals, watcher = null, now = Date.now, setTimer = defaultTimer,
-  retryMs = RETRY_MS, keyDelayMs = KEY_DELAY_MS, holdMs = HOLD_AFTER_SEND_MS } = {}) {
+  readLine = null, retryMs = RETRY_MS, keyDelayMs = KEY_DELAY_MS, holdMs = HOLD_AFTER_SEND_MS } = {}) {
   const queues = new Map();   // key -> [{ id, ref, text, opts, at, reason }]
   const holds = new Map();    // key -> not before (a message just went: the turn it starts is not reported yet)
   const flushing = new Set();
@@ -134,6 +141,27 @@ function createInput({ host, links = null, terminals = host?.terminals, watcher 
     const tab = terminals.getTabs().find(x => !x.exited && (live?.term ? x.id === live.term : x.agent === r.agent && x.sessionId === r.id));
     return { live, term: tab?.id || "" };
   }
+  // What the prompt line of the agent there holds, as the window drew it: { empty } | { text } | null (not to be told:
+  // shared/prompt-line.js). Not while somebody types: the screen is a moment behind the keys.
+  async function lineOf(term) {
+    if (!readLine) return null;
+    const at = terminals.getTypedAt?.(term) || 0;
+    if (now() - at < SCREEN_BEHIND_MS) return null;
+    let seen = null;
+    try { seen = await readLine(term); } catch {}
+    return seen && (terminals.getTypedAt?.(term) || 0) === at ? seen : null;
+  }
+  // What is seen on a line that was just emptied, once the screen had time to follow; "" when nothing, or not to be told.
+  async function leftOn(term) {
+    for (let n = 0; readLine; n++) {
+      let seen = null;
+      try { seen = await readLine(term); } catch {}
+      if (!seen?.text) return "";
+      if (n >= CLEAR_LOOKS) return seen.text;
+      await sleep(keyDelayMs);
+    }
+    return "";
+  }
   // A single key into the terminal. Here: typed, not a person's keystroke (terminals.type). There: an input frame,
   // which that computer takes only after a terminals.* request on this link.
   async function writeKey(r, term, data) {
@@ -151,6 +179,7 @@ function createInput({ host, links = null, terminals = host?.terminals, watcher 
     if (s.refuse) return s.refuse === "offline" && queued ? { status: "retry", reason: "offline" } : refused(s.refuse);
     if (!s.live) return refused(queued ? "gone" : "notRunning");
     if (!s.term) return refused("noTerminal");
+    let thrownAway = "";
     const status = s.live.status; // as the agent reported it: is the prompt free (a subagent may still work)
     // An answer: into the prompt it answers, now, or nowhere (never kept for later - see send).
     if (opts.whileWaiting) {
@@ -161,12 +190,31 @@ function createInput({ host, links = null, terminals = host?.terminals, watcher 
     if (status !== "idle" && status !== "waiting") return { status: "retry", reason: status === "busy" ? "busy" : "starting" };
     if (!r.node) {
       if (typingInto.has(s.term)) return opts.whileWaiting ? refused("busyTyping") : { status: "retry", reason: "busy" };
+      const own = terminals.hasOwnDraft?.(s.term) === true;
+      const line = !own && terminals.hasDraft?.(s.term) ? await lineOf(s.term) : null;
+      if (line?.empty) terminals.setEmpty(s.term);
       if (terminals.hasDraft?.(s.term)) {
-        if (opts.draft === "queue" && !opts.whileWaiting) return { status: "retry", reason: "draft" };
-        if (opts.draft !== "clear") return refused("draft");
-        // The user's own word that the line may go: emptied as they would, so it counts as emptied (typed.js).
-        (terminals.input || terminals.type)(s.term, CTRL_U);
+        const unsent = String(line?.text || "").slice(0, UNSENT_MAX);
+        if (!own) {
+          if (opts.draft === "queue" && !opts.whileWaiting) return { status: "retry", reason: "draft" };
+          if (opts.draft !== "clear") return refused("draft", unsent ? { unsent } : {});
+          thrownAway = unsent;
+        }
+        // AgentDeck's own text, or the user's own word that the line may go: emptied as they would, so it counts as
+        // emptied (typed.js).
+        const press = terminals.input || terminals.type;
+        // Not Ctrl+E into a prompt that waits: there it is a key of the agent's own.
+        if (status === "idle") press(s.term, CTRL_E);
+        for (let i = 0; i < CLEAR_PRESSES; i++) {
+          await sleep(Math.min(CLEAR_DELAY_MS, keyDelayMs));
+          press(s.term, CTRL_U);
+        }
         await sleep(keyDelayMs);
+        // Something is there all the same (more lines than the presses took, or somebody types): the message would go
+        // out together with it.
+        const left = await leftOn(s.term);
+        if (left) terminals.setDraft(s.term);
+        if (terminals.hasDraft(s.term)) return refused("draft", { ...(left ? { unsent: left.slice(0, UNSENT_MAX) } : {}), ...(thrownAway ? { thrownAway } : {}) });
       }
     }
     try {
@@ -179,7 +227,7 @@ function createInput({ host, links = null, terminals = host?.terminals, watcher 
       if (offline(e)) return refused("offline");
       return refused(code === "invalidData" ? "empty" : code, { message: REASONS[code] || e?.message || REASONS.failed });
     }
-    return result("delivered");
+    return result("delivered", "", thrownAway ? { thrownAway } : {});
   }
 
   // ---------- the queue ----------

@@ -128,7 +128,7 @@ app.whenReady().then(async () => {
   assert.match(hello[0][0].page, /^[a-z0-9]{8,}$/);
   const table = await evaluate('window.liveModeView.commands()');
   assert.deepEqual([...table].sort(), ['devices', 'files.open', 'fold', 'git.open', 'git.view', 'live.compact', 'meeting.open', 'overlays.close', 'panel', 'screen', 'search',
-    'session.hidden', 'sessions.filter', 'shortcuts', 'sidebar.tab', 'terminal.text', 'usage'].sort());
+    'session.hidden', 'sessions.filter', 'shortcuts', 'sidebar.tab', 'terminal.prompt', 'terminal.text', 'usage'].sort());
   for (const name of ['nope', 'eval', 'constructor', '__proto__', 'toString', 'hasOwnProperty', 'alert(1)', '']) {
     assert.deepEqual(await command(name, { code: 'window.pwned = 1' }), { ok: false, code: 'unknown', error: 'The window has no such command.' }, name);
   }
@@ -222,6 +222,16 @@ app.whenReady().then(async () => {
   assert.deepEqual((await ok('terminal.text', { term: 't1', lines: 2 })).text.split('\n'), ['', '$'], 'the last lines when fewer are asked for');
   assert.deepEqual(await command('terminal.text', { term: 'gone' }), { ok: false, error: 'That terminal has no pane in the window, so there is nothing drawn to read. show_terminal opens one.' });
   assert.equal(await form(), 'compact');
+
+  // ---------- an agent's prompt line, from what xterm drew ----------
+  const draw = text => evaluate(`new Promise(done => termViews.get('t1').term.write(${JSON.stringify(text)}, () => done(true)))`);
+  const rule = '─'.repeat(60), framed = line => `\x1b[2J\x1b[H● Done.\r\n\r\n${rule}\r\n${line}\r\n${rule}\r\n  \x1b[2m? for shortcuts\x1b[22m`;
+  assert.equal(await ok('terminal.prompt', { term: 't1' }), null, 'a shell is no agent\'s prompt');
+  for (const [line, holds] of [['❯ \x1b[7m \x1b[27m', { empty: true }], ['❯ \x1b[7mT\x1b[27m\x1b[2mry "fix the tests"\x1b[22m', { empty: true }], ['❯ half a thought\x1b[7m \x1b[27m', { text: 'half a thought' }]]) {
+    await draw(framed(line));
+    assert.deepEqual(await ok('terminal.prompt', { term: 't1' }), holds, line);
+  }
+  await draw('\x1b[2J\x1b[H$ ');
 
   // ---------- the pictures: the compact form over the window, dark and light ----------
   await ok('git.open', { node: '', path: 'C:/work/agentdeck' });

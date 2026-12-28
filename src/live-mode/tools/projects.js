@@ -3,6 +3,7 @@
 // (live-mode/app-actions.js), the same functions the window's menus call. Nothing here removes a file: a project is
 // an entry of the list.
 const { obj } = require("./index");
+const { nameLevel } = require("../spoken");
 
 const COMPUTER = { type: "string", maxLength: 80, description: "The name of a paired computer; omit for this computer" };
 const PROJECT = { type: "string", minLength: 1, maxLength: 1000, description: "A project's name (a part of it will do) or its path, from list_projects" };
@@ -26,11 +27,12 @@ module.exports = deps => {
 
   return [
     { name: "list_projects", area: "projects", risk: "read", returnsUntrusted: "names", source: "projects",
-      description: "The user's projects: name, folder, group, how many sessions each has, when it was last active and how many sessions run in it now. This computer's by default; with `computer` those of a paired computer, with all: true those of every computer.",
-      parameters: obj({ computer: COMPUTER, all: { type: "boolean", description: "Every computer's projects" } }),
-      async run({ computer, all }) {
+      description: "The user's projects: name, folder, group, how many sessions each has, when it was last active and how many sessions run in it now. This computer's by default; with `computer` those of a paired computer, with all: true those of every computer, with name those called like that on every computer.",
+      parameters: obj({ computer: COMPUTER, all: { type: "boolean", description: "Every computer's projects" },
+        name: { type: "string", minLength: 1, maxLength: 200, description: "Only the projects with this name or folder, as the user said it (a part of it will do)" } }),
+      async run({ computer, all, name }) {
         const reg = await find.registry();
-        const nodes = all ? ["", ...find.computers().map(n => n.id)] : [nodeOf(computer)];
+        const nodes = all || (name && computer === undefined) ? ["", ...find.computers().map(n => n.id)] : [nodeOf(computer)];
         const out = [];
         for (const node of nodes) {
           if (!node) {
@@ -49,7 +51,7 @@ module.exports = deps => {
               running: (live || []).filter(l => !l.unlinked && find.inFolder(l.cwd, p.path, node)).length, group: groupName(reg, p.group), computer: find.nodeName(node), online });
           }
         }
-        return out;
+        return name ? out.filter(p => nameLevel(name, [p.name, String(p.path).split(/[\\/]/).filter(Boolean).at(-1)])) : out;
       } },
     { name: "add_project", area: "projects", risk: "act", returnsUntrusted: false,
       description: "Adds an existing folder to the list of projects, by its whole path (on another computer: a path there, or one from ~). Creates nothing on the disk.",
