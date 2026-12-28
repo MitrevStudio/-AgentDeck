@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -72,6 +73,35 @@ class ConversationControllerTest {
         phone.locked = false
         controller.unlocked(); run(10)
         assertEquals(false, mesh.last("voice.peer").flag("locked"))
+    }
+
+    /** What Android says of an unlock came too early, or not at all: the phone sees it by itself, and says it once. */
+    @Test fun `an unlock nobody told of reaches the computer`() = world {
+        phone.locked = true
+        connect()
+        controller.unlocked(); run(5_000) // while it still counts as locked
+        assertFalse("locked" in mesh.last("voice.peer"))
+        phone.locked = false
+        run(1_100)
+        assertEquals(false, mesh.last("voice.peer").flag("locked"))
+        val said = mesh.methods().count { it == "voice.peer" }
+        run(10_000)
+        assertEquals(said, mesh.methods().count { it == "voice.peer" })
+    }
+
+    /** A poor link swallows the report, more often than one sync tries: it is made until the computer has it. */
+    @Test fun `an unlock is told until the computer has taken it`() = world {
+        phone.locked = true
+        connect()
+        var taken = 0
+        var poor = true
+        mesh.answers["voice.peer"] = { p -> if (poor) throw LinkException("timeout", "no answer"); if (p.flag("locked") == false) taken++; JsonPrimitive(true) }
+        phone.locked = false
+        run(30_000)
+        assertEquals(0, taken)
+        poor = false
+        run(5_000)
+        assertEquals("once, and then no more", 1, taken)
     }
 
     @Test fun `an unlocked phone says nothing of a lock`() = world {

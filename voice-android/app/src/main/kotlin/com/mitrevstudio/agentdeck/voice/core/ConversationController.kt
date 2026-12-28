@@ -70,6 +70,8 @@ class ConversationController(
         /** The phone was locked when this was asked for; and was unlocked since. */
         var locked = false
         var unlocked = false
+        /** The computer has taken the word of it. */
+        var unlockTold = false
 
         @Volatile var audio: AudioCall? = null
         /** The end of the connections before it: the microphone is free after this. */
@@ -220,11 +222,25 @@ class ConversationController(
     }
 
     /** The phone was unlocked: a conversation that began on a locked one may now do everything. */
-    fun unlocked() = post {
-        val c = call
-        if (c == null || !c.locked || c.unlocked || conditions.locked) return@post
-        c.unlocked = true
+    fun unlocked() = post { call?.let(::seeLock) }
+
+    private fun seeLock(c: Call) {
+        if (!c.locked || c.unlockTold) return
+        if (!c.unlocked) {
+            if (conditions.locked) return
+            c.unlocked = true
+            log("unlocked")
+        }
         sync(c)
+    }
+
+    /**
+     * Looks for itself as well: Android's word of an unlock may come while the phone still counts as locked, and does
+     * not come at all when the lock ends behind a screen shown over it, as ours is. Goes on until the computer has
+     * taken it: a report that a poor link swallowed is made again.
+     */
+    private fun watchLock(c: Call) {
+        if (c.locked) c.scope.launch { while (isActive && !c.unlockTold) { delay(LOCK_LOOK_MS); seeLock(c) } }
     }
 
     private fun regain() { if (audio.regain()) hold(false) else feedback.cue(Cue.FAILED) }
@@ -355,6 +371,7 @@ class ConversationController(
             val epoch = c.epoch
             val muted = silent
             c.locked = conditions.locked
+            watchLock(c)
             log("offer after ${clock() - c.tappedAt} ms")
             val answer = requestStart(c, Wire.start(sdp, muted, conditions.locale, audio.output, takeover, conditions.watchAfterS, conditions.brief, c.from?.id, c.locked))
             c.mutedThere = muted
@@ -694,8 +711,10 @@ class ConversationController(
                             c.mutedThere = muted
                         }
                         c.reportable && c.peerThere != peer -> {
-                            mesh.call(c.node, "voice.peer", Wire.peer(conversation, c.request, c.ice, c.connection, muted, c.unlocked))
+                            val unlocked = c.unlocked
+                            mesh.call(c.node, "voice.peer", Wire.peer(conversation, c.request, c.ice, c.connection, muted, unlocked))
                             c.peerThere = peer
+                            if (unlocked) c.unlockTold = true
                         }
                         else -> return@launch
                     }
@@ -1306,6 +1325,7 @@ class ConversationController(
         private val UNANSWERED = setOf("timeout", "closed", "offline")
 
         const val OFFER_MS = 10_000L
+        const val LOCK_LOOK_MS = 1_000L
         const val ONLINE_MS = 15_000L
         const val START_MS = 30_000L
         const val ANSWER_MS = 10_000L

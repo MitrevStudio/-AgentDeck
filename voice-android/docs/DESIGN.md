@@ -198,7 +198,8 @@ phone; a plain `voice.start` of that phone ends it. News that comes while the st
 
 ### A locked phone
 * `voice.start` has `locked: true` when the phone is locked: nothing critical is done and nothing is typed in a terminal,
-  the assistant says to unlock. `voice.peer` with `locked: false` lifts it, once the phone is unlocked. A lock that comes
+  the assistant says to unlock. `voice.peer` with `locked: false` lifts it, once the phone is unlocked: it looks every
+  second while it counts as locked, besides Android's own word (ACTION_USER_PRESENT), which can be missed. A lock that comes
   in the middle of a conversation changes nothing. An older desktop ignores both.
 
 ### A woken conversation
