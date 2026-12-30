@@ -168,7 +168,7 @@
   },
   "devDependencies": {
     "@electron/rebuild": "^4.2.1",
-    "electron": "^44.7.2",
+    "electron": "^44.13.3",
     "electron-builder": "^26.17.0"
   },
   "dependencies": {
@@ -191,5 +191,10 @@
   },
   "optionalDependencies": {
     "node-pty": "^1.1.0"
+  },
+  "overrides": {
+    "electron-updater": {
+      "semver": "^7.8.6"
+    }
   }
 }
