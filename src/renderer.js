@@ -40,14 +40,15 @@ function compute() {
   const hits = data.sessions;
   const hitSet = new Set(hits);
   const projects = data.projects.map(p => ({ p, count: p.sessions.length }));
-  // The agents: running sessions, those that need the user first.
-  const running = hits.filter(liveOf).sort((a, b) => getLiveRank(liveOf(a)) - getLiveRank(liveOf(b)) || lastSign(liveOf(b)) - lastSign(liveOf(a)));
+  const running = hits.filter(liveOf);
   // The device filter of the projects list (device-view.js) also narrows the Agents and Terminals lists to its computers.
   const devices = listDevices(data.projects, nodes);
   const deviceFilter = deviceViewState(deviceView, devices).filter;
   const agents = keepDevices(running, devices, deviceFilter);
+  // Here, before anything is drawn: it also gives each project its colour, which the projects list shows as well.
+  const blocks = getSessionBlocks(agents, liveOf, getNamingProjects(), s => (isCentreSession(s) ? t("centre.title") : ""));
   const liveCounts = countLiveGroups(data.sessions.map(liveOf).filter(Boolean));
-  return { toks, hits, hitSet, projects, running, agents, devices, deviceFilter, liveCounts };
+  return { toks, hits, hitSet, projects, running, agents, blocks, devices, deviceFilter, liveCounts };
 }
 
 // ---------- rendering ----------
@@ -154,7 +155,7 @@ function buildProjectHtml(p, count, v) {
   const tip = `${p.name}\n${p.path}${node ? `\n${nodeLabel(node)}` : ""}\n${p.last ? ago(p.last) : t("manager.project.noSessions")}${g ? `\n\n${gitTitle(g)}` : ""}`;
   return `
     <div class="proj ${offline ? "offline" : ""} ${member ? "member" : ""} ${getDeviceClass()} ${ui.selected === p.n ? "active" : ""}" data-path="${esc(refOf(p))}" ${p.node ? `data-node="${esc(p.node)}"` : ""} tabindex="0" ${getDraggableAttr(v, p.n)}>
-      <div class="proj-row" title="${esc(tip)}"><span class="pmono" style="--h:${hue(p.n)}">${esc(initials(p.name))}</span>
+      <div class="proj-row" title="${esc(tip)}"><span class="pmono" style="--h:${projectHue(p.n)}">${esc(initials(p.name))}</span>
         ${buildNameHtml(p, v, "manager.project.newName")}
         ${isPinned(p) ? buildPinMark() : ""}
         ${node && !byDevice() ? `<span class="proj-node ${node.status}" title="${esc(nodeLabel(node))}">${icon(node.kind === "host" ? "terminal" : "nodes")}${esc(node.name)}</span>` : ""}${chip}${projectLive(p.sessions)}
@@ -361,10 +362,11 @@ function renderTitle(v) {
 }
 
 // ---------- agents ----------
-// The sessions running now under Need you / Working / Waiting for you, each with its project and subagents. One open
-// in AgentDeck is brought up by a click, one in another terminal too (or moved here from its menu). A terminal
-// started as an agent is among them from its launch on: until its session reports, as the host's stand-in for it
-// ("New session", started, no state yet - host/index.js liveAgents), which the session's own row then replaces.
+// The sessions running now by the project they work in (session-blocks.js has the order), each project in a colour of
+// its own: several of one project under its name, a single one with the project's mark on its row. One open in
+// AgentDeck is brought up by a click, one in another terminal too (or moved here from its menu). A terminal started as
+// an agent is among them from its launch on: until its session reports, as the host's stand-in for it ("New session",
+// started, no state yet - host/index.js liveAgents), which the session's own row then replaces.
 function renderAgents(v) {
   // "3 / 7" while the device filter leaves some out, as the projects count.
   const filtered = v.agents.length !== v.running.length;
@@ -374,12 +376,14 @@ function renderAgents(v) {
     patchChildren($("agents"), `<div class="side-empty">${esc(t(none))}</div>`);
     return;
   }
-  let last = "", html = "";
-  for (const s of v.agents) {
-    const l = liveOf(s), group = getSessionGroup(s, l);
-    if (group !== last) html += `<div class="agroup">${esc(group)}</div>`;
-    last = group;
-    html += agentHtml(s, l, v.toks);
+  // The list stays flat (patchChildren keeps the rows that did not change), so each row carries its project's colour.
+  let html = "";
+  for (const b of v.blocks) {
+    const many = b.sessions.length > 1, color = `style="--h:${projectHue(b.key)}"`;
+    if (many) html += blockHeadHtml(b, color);
+    b.sessions.forEach((s, i) => {
+      html += agentHtml(s, liveOf(s), v.toks, { block: b, many, color, first: !many, last: i === b.sessions.length - 1 });
+    });
   }
   patchChildren($("agents"), html);
   fillProcTexts($("agents"), key => sessionLoad[key]);
@@ -391,19 +395,29 @@ function getProjectName(node, cwd) {
   return (ownerProject(data.projects, node ? remoteKey(node, n) : n) || (node && ownerProject(getNode(node)?.view.projects || [], n)))?.name
     || cwd.replace(/[\\/]+$/, "").split(/[\\/]/).pop();
 }
-function agentHtml(s, l, toks) {
+// The projects a session's folder is named after: the list's, then those that only the other computers list.
+const getNamingProjects = () => [...data.projects, ...nodes.flatMap(n => (n.view?.projects || []).map(p => ({ ...p, n: remoteKey(n.id, p.n) })))];
+function blockHeadHtml(b, color) {
+  const where = b.node ? b.nodeName || nodeNameOf(b.node) : "";
+  return `<div class="ablock first" data-group="${esc(b.key)}" ${color} title="${esc([b.name, where].filter(Boolean).join("\n"))}"><span class="pmono" ${color}>${esc(initials(b.name))}</span>
+      <span class="ablock-name">${esc(b.name)}</span>${where ? `<span class="proj-node">${icon("nodes")}${esc(where)}</span>` : ""}<span class="count">${b.sessions.length}</span></div>`;
+}
+function agentHtml(s, l, toks, { block, many, color, first, last }) {
   // .here: a pane of it is in this window; data-pane: that pane is in view, or the focused one (getPaneMark).
   // "in another terminal": only one outside AgentDeck's terminals.
   const key = sessionKey(s), tab = findSessionTab(s), here = isPaned(tab);
-  const project = isCentreSession(s) ? t("centre.title") : getProjectName(s.node, s.cwd);
-  const where = s.node ? ` · ${esc(s.nodeName || nodeNameOf(s.node))}` : tab || l.term ? "" : ` · ${esc(t("manager.agents.outside"))}`;
+  // Under its project's heading a row says only what the heading does not.
+  const where = [many ? "" : `<b class="agent-proj">${esc(block.name)}</b>`, esc(getFolderInBlock(s, block)),
+    s.node ? (many ? "" : esc(s.nodeName || nodeNameOf(s.node))) : tab || l.term ? "" : esc(t("manager.agents.outside"))].filter(Boolean).join(" · ");
+  const edge = `in-block ${first ? "first" : ""}`, subs = l.subagents?.length ? subagentsHtml(key, l.subagents, "data-action", SIDEBAR_SUBAGENTS) : "";
+  const sub = where || procMark(s) ? `<div class="agent-sub">${many ? "" : agentMark(s.agent)}<span class="agent-where">${where}</span>${procMark(s)}</div>` : "";
   // One in a terminal of AgentDeck can be dragged onto a pane (workspace-ui.js); one outside cannot come here.
   const drag = getAgentTerm(s) ? 'draggable="true"' : "";
-  return `<div class="agent ${here ? "here" : ""}" ${getPaneMark(tab?.id)} data-key="${esc(key)}" tabindex="0" ${drag} title="${esc(`${s.title}\n${s.cwd}${s.node ? `\n${s.nodeName || ""}` : ""}`)}">${agentMark(s.agent)}
-      <div class="agent-main"><div class="agent-title">${hl(s.title, toks)}</div><div class="agent-sub"><span class="agent-where">${esc(project)}${where}</span>${procMark(s)}</div></div>
+  return `<div class="agent ${here ? "here" : ""} ${edge} ${last && !subs ? "last" : ""}" ${color} ${getPaneMark(tab?.id)} data-key="${esc(key)}" tabindex="0" ${drag} title="${esc(`${s.title}\n${s.cwd}${s.node ? `\n${s.nodeName || ""}` : ""}`)}">${many ? agentMark(s.agent) : `<span class="pmono" ${color}>${esc(initials(block.name))}</span>`}
+      <div class="agent-main"><div class="agent-title">${hl(s.title, toks)}</div>${sub}</div>
       ${statusMark(l, isLoading(key, l))}
       <span class="agent-tools"><button class="icon-btn" data-action="agent-menu" title="${esc(t("manager.agents.more"))}" aria-haspopup="menu">${icon("more")}</button></span></div>
-    ${l.subagents?.length ? subagentsHtml(key, l.subagents, "data-action", SIDEBAR_SUBAGENTS) : ""}`;
+    ${subs ? `<div class="agent-subs in-block ${last ? "last" : ""}" ${color}>${subs}</div>` : ""}`;
 }
 // ---------- terminals ----------
 // The terminals running on this and every online computer that the agents list does not show - shells (one an agent
@@ -482,7 +496,7 @@ function renderSpaceEmpty(el, key) {
   }
   const view = getSessionView(key, (built.projects.find(x => x.n === key) || p).sessions);
   setSpaceHtml(el, `<div class="se-box">
-    <div class="se-head"><span class="pmono" style="--h:${hue(p.n)}">${esc(initials(p.name))}</span>
+    <div class="se-head"><span class="pmono" style="--h:${projectHue(p.n)}">${esc(initials(p.name))}</span>
       <div><h2>${esc(p.name)}</h2>${pathHtml(p.path, [])}</div></div>
     <div class="se-new">
       <button class="btn" data-new="terminal" title="${esc(t("ws.newTerminalTitle"))}">${icon("terminal")}${esc(t("ws.newTerminal"))}</button>

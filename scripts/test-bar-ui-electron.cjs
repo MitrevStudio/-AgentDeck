@@ -117,7 +117,9 @@ app.whenReady().then(async () => {
   // ---------- what is open now ----------
   assert.equal(await evaluate("document.querySelector('.tile.sel').dataset.key"), 'live');
   assert.equal(await evaluate("document.querySelectorAll('#rows .row').length"), 2);
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('#rows .rgroup')].map(el => el.textContent)"), ['Working', 'Ready']);
+  const blockNames = () => evaluate("[...document.querySelectorAll('#rows .rblock-name')].map(el => el.textContent)");
+  assert.deepEqual(await blockNames(), ['agentdeck', 'EonBiz'], 'the running ones by project, the working one first');
+  assert.equal(await evaluate("new Set([...document.querySelectorAll('#rows .row.in-block')].map(el => el.style.getPropertyValue('--h'))).size"), 2, 'each project its colour');
   assert.equal(await evaluate("$('liveSum').textContent.includes('ready')"), true);
   assert.equal(await evaluate("$('limits').textContent.includes('Limits ?')"), false, 'an agent with no figures is a quiet dash');
   await capture('open-now');
@@ -131,7 +133,7 @@ app.whenReady().then(async () => {
   await rescan(); await settle();
   await evaluate("fx.live[1] = { ...fx.live[1], status: 'waiting', waitingFor: 'permission' }; 0"); await poll(); await settle();
   assert.equal(await evaluate('keptTile.isConnected && keptSpinner.isConnected && keptRow.isConnected'), true, 'unchanged tiles and rows survive a redraw');
-  assert.equal(await evaluate("document.querySelectorAll('#rows .rgroup')[0].textContent"), 'Need you');
+  assert.deepEqual(await blockNames(), ['EonBiz', 'agentdeck'], 'the one that needs the user comes first');
   assert.equal(await evaluate("document.getAnimations().filter(a => a.animationName === 'spin').every(a => a.startTime === 0)"), true, 'spinners turn in step');
   await evaluate("fx.emit('onGitChanged', structuredClone(fx.git)); fx.emit('onUsageChanged', structuredClone(fx.usage)); 0"); await settle();
   assert.equal(await evaluate('keptTile.isConnected && keptRow.isConnected'), true, 'the same figures again draw nothing anew');

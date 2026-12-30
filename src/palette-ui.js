@@ -42,7 +42,7 @@
     const sel = i === st.i ? "sel" : "";
     if (item.p) {
       const p = item.p;
-      return `<div class="pal-row ${sel}" data-i="${i}"><span class="pmono" style="--h:${hue(p.n)}">${esc(initials(p.name))}</span>
+      return `<div class="pal-row ${sel}" data-i="${i}"><span class="pmono" style="--h:${projectHue(p.n)}">${esc(initials(p.name))}</span>
         <div class="pal-main"><div class="pal-title">${hl(p.name, toks)}</div><div class="pal-sub">${hl(p.path, toks)}</div></div>
         <span class="pal-kind">${esc(t("palette.project"))}</span></div>`;
     }

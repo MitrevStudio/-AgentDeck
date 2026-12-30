@@ -51,6 +51,8 @@ const remodel = () => conceal(buildData(raw, live), hidden);
 const byLive = (a, b) => getLiveRank(liveOf(a)) - getLiveRank(liveOf(b)) || lastSign(liveOf(b)) - lastSign(liveOf(a));
 const liveFirst = list => [...list.filter(liveOf).sort(byLive), ...list.filter(s => !liveOf(s))];
 
+const liveBlocks = () => getSessionBlocks(model.sessions.filter(liveOf), liveOf, model.projects);
+
 // ---------- model ----------
 function computeTiles() {
   const toks = tokenize(q.value);
@@ -102,7 +104,8 @@ function rowsFor(tile, toks, hits) {
     return [...dir, ...liveFirst(hits).slice(0, 150).map(s => ({ type: "session", s, showPath: true }))];
   }
   if (tile.kind === "day") return [];
-  if (tile.kind === "live") return model.sessions.filter(liveOf).sort(byLive).map(s => ({ type: "session", s, showPath: true }));
+  // By project, as the manager's Agents (session-blocks.js); the path only where the heading does not say it.
+  if (tile.kind === "live") return liveBlocks().flatMap(b => b.sessions.map((s, i) => ({ type: "session", s, block: b, first: !i, last: i === b.sessions.length - 1, showPath: s.cwdN !== b.key })));
   const list = tile.whole ? tile.p.sessions : tile.p.sessions.filter(s => found(s, toks));
   return liveFirst(list).map(s => ({ type: "session", s, showPath: s.cwdN !== tile.p.n }));
 }
@@ -112,7 +115,7 @@ function rowsFor(tile, toks, hits) {
 function markGroups(list) {
   let last = "";
   return list.map(r => {
-    if (!r.s) return r;
+    if (!r.s || r.block) return r;
     const g = getSessionGroup(r.s, liveOf(r.s));
     const out = g === last ? r : { ...r, group: g };
     last = g;
@@ -151,7 +154,7 @@ function tileHtml(tile, toks) {
   const badge = tile.waiting ? '<span class="badge"><span class="pulse attn"></span></span>'
     : tile.busy ? '<span class="badge"><span class="spinner"></span></span>' : tile.idle ? '<span class="badge"><span class="pulse"></span></span>' : "";
   const mono = tile.kind === "project" || tile.kind === "group"
-    ? `<span class="mono ${tile.kind}" style="--h:${hue(tile.p.n)}">${esc(initials(tile.label))}${badge}</span>`
+    ? `<span class="mono ${tile.kind}" style="--h:${projectHue(tile.p.n)}">${esc(initials(tile.label))}${badge}</span>`
     : `<span class="mono special ${tile.kind}">${icon(tile.kind === "live" ? "pulse" : tile.kind === "day" ? "clock" : "search")}</span>`;
   // Which tile is chosen is marked on the elements (markTiles), not in the markup: a tile is drawn again only when
   // what it shows changes.
@@ -195,7 +198,7 @@ function renderDetail(tile, toks) {
     return syncPreview();
   }
   const head = tile.kind === "project"
-    ? `<div class="dhead"><span class="mono sm" style="--h:${hue(tile.p.n)}">${esc(initials(tile.label))}</span>
+    ? `<div class="dhead"><span class="mono sm" style="--h:${projectHue(tile.p.n)}">${esc(initials(tile.label))}</span>
         <div class="dtitle"><div class="dname">${hl(tile.label, toks)}${usageTotal(tile.p.sessions)}${gitLine(tile.p.path)}</div>${pathHtml(tile.p.path, toks)}</div>
         <div class="dactions">${newButtons(tile.p.path)}
           <button class="btn" data-act="show-space" data-space="${esc(tile.p.n)}" title="${esc(t("bar.showSpaceTitle"))}">${icon("window")}${esc(deck.tabs[tile.p.n] ? tn("bar.showSpaceTabs", deck.tabs[tile.p.n]) : t("bar.showSpace"))}</button>
@@ -205,7 +208,7 @@ function renderDetail(tile, toks) {
           ${hideBtn("project", tile.p.n, hidden.projects.has(tile.p.n))}
           ${tile.p.total === 0 ? `<button class="icon-btn danger" data-act="remove-project" data-path="${esc(tile.p.path)}" title="${esc(t("action.remove"))}">${icon("trash")}</button>` : ""}</span></div></div>`
     : tile.kind === "group"
-    ? `<div class="dhead"><span class="mono sm group" style="--h:${hue(tile.p.n)}">${esc(initials(tile.label))}</span>
+    ? `<div class="dhead"><span class="mono sm group" style="--h:${projectHue(tile.p.n)}">${esc(initials(tile.label))}</span>
         <div class="dtitle"><div class="dname">${hl(tile.label, toks)}${usageTotal(tile.p.sessions)}</div>
         <div class="dsub">${esc(t("bar.group.sub", { names: getMemberNames(tile.p.members) }))}</div></div></div>`
     : `<div class="dhead"><div class="dtitle"><div class="dname">${esc(tile.kind === "live" ? t("bar.live.title") : t("bar.results.title", { q: q.value }))}</div>
@@ -244,11 +247,14 @@ function rowHtml(r, toks) {
     ? `<div class="confirm danger del"><span class="msg" title="${esc(delMsg)}">${esc(delMsg)}</span>
         <button class="btn danger" data-act="delete-yes">${icon("trash")}${esc(t("action.delete"))}</button><button class="icon-btn" data-act="cancel" title="${esc(t("common.cancel"))}">${icon("x")}</button></div>`
     : "";
-  const head = r.group ? `<div class="rgroup">${esc(r.group)}</div>` : "";
+  const color = r.block ? `style="--h:${projectHue(r.block.key)}"` : "", edge = r.block ? `in-block ${r.last ? "last" : ""}` : "";
+  const head = r.block && r.first ? `<div class="rblock" data-group="${esc(r.block.key)}" ${color}><span class="mono xs" ${color}>${esc(initials(r.block.name))}</span>
+      <span class="rblock-name">${esc(r.block.name)}</span>${r.block.nodeName ? `<span class="rblock-node">${esc(r.block.nodeName)}</span>` : ""}${r.block.sessions.length > 1 ? `<span class="rblock-count">${r.block.sessions.length}</span>` : ""}</div>`
+    : r.group ? `<div class="rgroup">${esc(r.group)}</div>` : "";
   const subs = l?.subagents?.length ? subagentsHtml(key, l.subagents, "data-act") : "";
   // The figures and the buttons share one place at the row's end (.rend): the buttons take it over while the row is
   // pointed at, so they cost no room otherwise and the state stays the last thing in every row.
-  return `${head}<div class="row ${s.concealed ? "concealed" : ""}" data-key="${esc(key)}">
+  return `${head}<div class="row ${s.concealed ? "concealed" : ""} ${edge}" ${color} data-key="${esc(key)}">
     ${agentMark(s.agent)}
     <div class="rmain"><div class="t" title="${esc(title)}">${hl(title, toks)}</div>${r.showPath && s.cwd ? pathHtml(s.cwd, toks) : ""}${snipHtml(s, toks)}</div>
     ${deck.sessions.has(key) || l?.term ? `<span class="in-deck" title="${esc(t("bar.inDeck"))}">${icon("terminal")}</span>` : ""}

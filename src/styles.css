@@ -210,12 +210,27 @@ main.setup-open {
 }
 
 /* ---------- agents ---------- */
-/* The sessions running now, under Need you / Working / Waiting for you (renderer.js). */
-.agroup { padding: 8px 8px 3px; font-size: 11px; font-weight: 600; color: var(--muted); }
-.agroup:first-child { padding-top: 0; }
+/* The sessions running now, by project (renderer.js, session-blocks.js). A project's rows - its heading, sessions and
+   their subagents - are neighbours in one flat list: each has the project's colour on its left edge and behind it,
+   the first and the last round the block off. --row-bg is solid, so a row's tools hide what is under them. */
+.ablock, .in-block {
+  --edge: hsl(var(--h) 60% 55%); --row-bg: color-mix(in srgb, var(--edge) 9%, var(--panel));
+  background: var(--row-bg); border-left: 3px solid var(--edge);
+}
+.agent.in-block { border-radius: 0; }
+.ablock.first, .agent.in-block.first { border-top-left-radius: 5px; border-top-right-radius: var(--r-sm); }
+.agent.in-block.last, .agent-subs.last { border-bottom-left-radius: 5px; border-bottom-right-radius: var(--r-sm); margin-bottom: 7px; }
+.ablock { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 8px 2px 6px; }
+.ablock-name, .agent-proj { color: hsl(var(--h) var(--tile-fg)); font-weight: 700; }
+.ablock-name { flex: 1; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ablock .count { border-color: transparent; font-size: 11px; }
+.agents-sec .agent { padding-left: 6px; }
+.agents-sec .agent > .agent-mark { width: 22px; }
+.agent-sub > .agent-mark { vertical-align: -2px; margin-right: 5px; }
+.agent-sub > .agent-mark .i { width: 12px; height: 12px; }
 .agent { position: relative; display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 3px 8px; border-radius: var(--r-sm); cursor: pointer; }
-.agent:hover { background: var(--panel-2); }
-.agent.menu-open { background: var(--panel-2); }
+.agent:hover, .agent.menu-open { background: var(--panel-2); }
+.agent.in-block:hover, .agent.in-block.menu-open { --row-bg: color-mix(in srgb, var(--edge) 20%, var(--panel)); background: var(--row-bg); }
 /* A row whose terminal is in view: tinted in a pane of the shown tab, stronger and with a bar on its edge in the
    focused pane - one row at most. A pane in another tab (.here) is not marked: nearly every row has one. */
 .agent[data-pane] { background: color-mix(in srgb, var(--accent) 7%, var(--panel)); }
@@ -225,7 +240,7 @@ main.setup-open {
 /* The row's menu button, over its right end while the row is pointed at or has the keyboard (as a project's tools). */
 .agent-tools {
   position: absolute; top: 50%; right: 4px; transform: translateY(-50%); display: flex; padding-left: 24px;
-  background: linear-gradient(90deg, transparent, var(--panel-2) 20px); opacity: 0; pointer-events: none; transition: opacity var(--dur-fast);
+  background: linear-gradient(90deg, transparent, var(--row-bg, var(--panel-2)) 20px); opacity: 0; pointer-events: none; transition: opacity var(--dur-fast);
 }
 .agent-tools .icon-btn { width: 26px; height: 26px; }
 .agent:hover .agent-tools, .agent:focus-within .agent-tools, .agent.menu-open .agent-tools { opacity: 1; pointer-events: auto; }
@@ -238,7 +253,7 @@ main.setup-open {
 .agent-where { flex: 1 1 9ch; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .agent-proc { flex: none; font-variant-numeric: tabular-nums; }
 .agent-proc:not(:empty) { padding-left: 10px; }
-.agents-sec .subs { margin: 0 6px 4px 30px; }
+.agents-sec .subs { margin: 0 6px 0 30px; padding-bottom: 4px; }
 .agents-sec .sub-row { min-height: 20px; font-size: 11.5px; }
 .agents-sec .sub-row .when { display: none; }
 .side-empty { padding: 6px 14px; font-size: 12px; color: var(--faint); }

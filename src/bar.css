@@ -115,6 +115,14 @@ kbd { font-size: 10.5px; border-bottom-width: 1px; border-radius: 4px; padding: 
   padding: 10px 10px 4px; font-size: 11px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
 }
 .rgroup:first-child { padding-top: 4px; }
+/* The running sessions by project (session-blocks.js): a heading in the project's colour, which runs down its rows. */
+.rblock { display: flex; align-items: center; gap: 9px; padding: 10px 10px 4px 3px; }
+.rblock:first-child { padding-top: 4px; }
+.mono.xs { width: 24px; height: 24px; font-size: 10.5px; border-radius: 7px; }
+.rblock-name { color: hsl(var(--h) var(--tile-fg)); font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rblock-node, .rblock-count { flex: none; font-size: 12px; font-weight: 600; color: var(--muted); }
+.row.in-block { border-left: 3px solid hsl(var(--h) 60% 55%); border-radius: 0 10px 10px 0; background: color-mix(in srgb, hsl(var(--h) 60% 55%) 8%, transparent); }
+.row.in-block:hover, .row.in-block.sel { background: color-mix(in srgb, hsl(var(--h) 60% 55%) 24%, transparent); }
 .row .subs, .rows > .subs { margin: 0 10px 4px 32px; }
 .ricon { color: var(--muted); display: grid; }
 /* A session open in one of AgentDeck's terminals. */

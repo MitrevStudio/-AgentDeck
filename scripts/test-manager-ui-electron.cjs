@@ -169,8 +169,10 @@ app.whenReady().then(async () => {
   assert.equal(await evaluate("document.querySelectorAll('#projects .proj').length >= 6"), true, 'projects, the group and the other computer are listed');
   assert.equal(await evaluate("[...document.querySelectorAll('#projects .proj-name')].some(el => el.textContent === 'E:/')"), true, 'a project at a drive root goes by its path');
   assert.equal(await evaluate("document.querySelectorAll('#agents .agent').length"), 2);
-  assert.equal(await evaluate("document.querySelector('#agents .agroup').textContent"), 'Working');
-  assert.equal(await evaluate("[...document.querySelectorAll('#agents .agroup')].at(-1).textContent"), 'Ready');
+  const listedAgents = () => evaluate("[...document.querySelectorAll('#agents .agent')].map(el => el.dataset.key)");
+  assert.deepEqual(await listedAgents(), ['Claude:s2', 'Claude:s1'], 'the working one first');
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('#agents .agent-proj')].map(el => el.textContent)"), ['demo-web', 'agentdeck'], 'each says its project');
+  assert.equal(await evaluate("document.querySelectorAll('#agents .ablock').length"), 0, 'no heading over a single session');
   assert.equal(await evaluate("$('sideTerms').hidden"), true, 'no Terminals section while the only terminal is an agent listed above');
   await capture('manager');
 
@@ -180,7 +182,7 @@ app.whenReady().then(async () => {
   await rescan(); await settle();
   await evaluate("fx.live[0] = { ...fx.live[0], status: 'waiting', waitingFor: 'permission' }"); await poll(); await settle();
   assert.equal(await evaluate('keptSpinner.isConnected && keptRow.isConnected'), true, 'unchanged rows survive a redraw');
-  assert.equal(await evaluate("document.querySelector('#agents .agroup').textContent"), 'Need you');
+  assert.deepEqual(await listedAgents(), ['Claude:s1', 'Claude:s2'], 'the one that needs the user comes first');
   assert.equal(await evaluate("document.getAnimations().filter(a => a.animationName === 'spin').every(a => a.startTime === 0)"), true, 'spinners turn in step');
   assert.equal(await evaluate('document.title.startsWith("(1!)")'), true);
 
@@ -220,6 +222,40 @@ app.whenReady().then(async () => {
   // Only a Claude session of this computer has a place for them: another agent's PID is its terminal's, and another
   // computer's sessions are not measured here.
   assert.equal(await evaluate("procMark({ agent: 'Codex', id: 'c1' }) + procMark({ agent: 'Claude', id: 'r1', node: 'node-a' })"), '');
+  // Several projects at once (session-blocks.js): one with more sessions stands under its name, every project in a
+  // colour of its own, the same as its mark among the projects; what a working agent does moves nothing.
+  await evaluate(`(() => {
+    const now = Date.now(), add = (id, cwd, status, title, extra = {}) => {
+      fx.data.sessions.push({ id, agent: 'Claude', cwd, title, prompt: title, updatedAt: now });
+      fx.live.push({ agent: 'Claude', id, cwd, status, pid: 500, startedAt: now - 400000, activityAt: now - 3000, statusAt: now - 3000, ...extra });
+    };
+    fx.keptLive = [...fx.live]; fx.keptSessions = [...fx.data.sessions];
+    add('m1', 'C:/work/demo-web/src/api', 'busy', 'Speed up the search', { startedAt: now - 300000 });
+    add('m2', 'C:/work/demo-web', 'idle', 'Write the release notes');
+    add('m3', 'C:/work/docs', 'busy', 'Translate the guide');
+    add('m4', 'C:/work/demo-ws', 'idle', 'Fix the reconnect', { activityAt: now - 90000, statusAt: now - 90000 });
+    add('m5', 'C:/work/loose', 'idle', 'A folder that is no project');
+  })()`);
+  await rescan(); await poll(); await settle();
+  const steady = ['Claude:s1', 'Claude:s2', 'Claude:m1', 'Claude:m2', 'Claude:m3', 'Claude:m5', 'Claude:m4'];
+  assert.deepEqual(await listedAgents(), steady);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('#agents .ablock')].map(el => [el.querySelector('.ablock-name').textContent, el.querySelector('.count').textContent])"), [['demo-web', '3']]);
+  assert.equal(await evaluate("document.querySelector('#agents [data-key=\"Claude:m1\"] .agent-where').textContent"), 'src/api · in another terminal', 'the folder inside the project');
+  assert.equal(await evaluate("document.querySelector('#agents [data-key=\"Claude:m5\"] .agent-proj').textContent"), 'loose');
+  const blockHues = await evaluate("[...new Map([...document.querySelectorAll('#agents .in-block')].map(el => [el.querySelector('.agent-proj')?.textContent || 'demo-web', el.style.getPropertyValue('--h')])).values()]");
+  assert.equal(new Set(blockHues).size, 5, `five projects, five colours (${blockHues})`);
+  assert.equal(await evaluate("document.querySelector('#projects .proj[data-path=\"C:/work/docs\"] .pmono').style.getPropertyValue('--h') === document.querySelector('#agents [data-key=\"Claude:m3\"]').style.getPropertyValue('--h')"), true, 'the colour of its mark among the projects');
+  await evaluate("window.keptBusy = document.querySelector('#agents [data-key=\"Claude:m3\"]')");
+  for (const id of ['m3', 'm1', 's2']) {
+    await evaluate(`fx.live = fx.live.map(l => (l.id === '${id}' ? { ...l, activityAt: Date.now(), statusAt: Date.now() } : l)).reverse()`);
+    await poll(); await settle();
+    assert.deepEqual(await listedAgents(), steady, `${id} works on: nothing moves`);
+  }
+  assert.equal(await evaluate('keptBusy.isConnected'), true, 'and its row stays the element it was');
+  await evaluate("$('sideAgents').style.setProperty('--agents-h', '520px')"); await settle();
+  await capture('agents-by-project');
+  await evaluate("$('sideAgents').style.removeProperty('--agents-h'); fx.live = fx.keptLive; fx.data.sessions = fx.keptSessions; 0");
+  await rescan(); await poll(); await settle();
   // Nobody looking, nothing asked: the list out of view (the Git tab), the window hidden, the setting off. The
   // figures of before go - they say nothing of now.
   await click('#sideTabGit'); await loadPoll();
@@ -903,12 +939,13 @@ app.whenReady().then(async () => {
   assert.deepEqual((await agentKeys()).filter(k => standIns.includes(k)).sort(), standIns.slice().sort(), 'each agent terminal is an agent row');
   assert.deepEqual(await termKeys(), ['term:q3', 'term:q5'], 'and none of them a Terminals row; a shell stays one, also one an agent has left');
   assert.equal(await evaluate("Number($('agentCount').textContent) === document.querySelectorAll('#agents .agent').length && Number($('termCount').textContent) === 2"), true, 'the counts are the rows');
+  await evaluate("window.projectOfRow = el => { const own = el.querySelector('.agent-where')?.textContent; if (own) return own; while (el && !el.matches('.ablock')) el = el.previousElementSibling; return [el.querySelector('.ablock-name'), el.querySelector('.proj-node')].filter(Boolean).map(x => x.textContent).join(' · '); }; 0");
   const rowOf = key => `#agents [data-key="${key}"]`;
-  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${standIns.map(rowOf).join(', ')}')].map(el => [el.querySelector('.agent-title').textContent, el.querySelector('.agent-mark').title || el.querySelector('.agent-mark').dataset.tip, el.querySelector('.agent-sub').textContent].join(' | ')).sort()`),
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${standIns.map(rowOf).join(', ')}')].map(el => [el.querySelector('.agent-title').textContent, el.querySelector('.agent-mark').title || el.querySelector('.agent-mark').dataset.tip, projectOfRow(el)].join(' | ')).sort()`),
     ['New session | Codex | Clinic API · StudioPc', 'New session | Codex | child-app', 'New session | OpenCode | child-app'], 'an honest title, the agent, its project');
   const stateOf = key => evaluate(`(() => { const el = document.querySelector('${rowOf(key)} .st'); return [el.className, (el.title || el.dataset.tip).split('\\n').slice(0, 2).join(' / ')]; })()`);
   assert.deepEqual(await stateOf('Codex:q1'), ['st pulse other', 'Started / Open in a terminal; it has reported no state yet'], 'started, no state claimed: neither working nor ready');
-  assert.equal(await evaluate(`document.querySelector('${rowOf('Codex:q1')}').previousElementSibling.closest('.agroup, .agent') && [...document.querySelectorAll('#agents .agroup')].map(el => el.textContent).join()`), 'Working,Ready', 'under Ready, not Working');
+  assert.equal(await evaluate("[...document.querySelectorAll('#agents .ablock')].some(el => el.querySelector('.ablock-name').textContent === 'child-app' && Number(el.querySelector('.count').textContent) >= 2)"), true, 'the sessions of one project stand together under its name');
   assert.equal(await evaluate("document.title === titleBefore"), true, 'the window title counts only what works or needs the user');
   assert.equal(await evaluate("document.querySelector('#projects .proj[data-path=\"D:/repos/parent-repo/apps/child-app\"] .proj-live').title || document.querySelector('#projects .proj[data-path=\"D:/repos/parent-repo/apps/child-app\"] .proj-live').dataset.tip"), '1 working, 2 ready', "the project's badge counts them");
   assert.deepEqual(await evaluate("getSessionView('d:/repos/parent-repo/apps/child-app', built.projects.find(p => p.n === 'd:/repos/parent-repo/apps/child-app').sessions).listed.filter(liveOf).map(sessionKey).sort()"),

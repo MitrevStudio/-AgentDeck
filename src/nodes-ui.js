@@ -3,7 +3,7 @@
 // main pushes ("mesh:nodes") is each node with its last list, live status and git as it sent them; buildData
 // (common.js) turns a node's list into projects and sessions the way it does for this computer's. Loaded before
 // renderer.js, which calls nodesHtml(), remoteAgentsHtml() and renderRemoteSpace() and renders again on
-// onNodesChanged. Uses $, esc, icon, t, tn, buildData, sessionKey, statusMark, agentMark, hue, initials, ago,
+// onNodesChanged. Uses $, esc, icon, t, tn, buildData, sessionKey, statusMark, agentMark, projectHue, initials, ago,
 // fullDate, pathHtml and countLiveGroups from common.js. A computer's own menu (renderer.js openDeviceMenu) ends here
 // too: the dialog that adds a folder there as a project, and the terminal in its home folder.
 const REMOTE_KEY = "node:"; // a remote project's space key: node:<id>:<project path, normalized>
@@ -71,7 +71,7 @@ function renderRemoteSpace(el, key) {
   const listedProject = typeof built !== "undefined" ? built.projects.find(x => x.n === key) : null;
   const view = getSessionView(key, (listedProject || p).sessions, s => Boolean(liveOf(s) || n?.liveMap.get(sessionKey(s))));
   setSpaceHtml(el, `<div class="se-box">
-    <div class="se-head"><span class="pmono" style="--h:${hue(p.n)}">${esc(initials(p.name))}</span>
+    <div class="se-head"><span class="pmono" style="--h:${projectHue(p.n)}">${esc(initials(p.name))}</span>
       <div><h2>${esc(p.name)}</h2>${pathHtml(p.path, [])}<p class="se-body">${esc(t(online ? "manager.node.on" : "manager.node.offlineBody", { node: n?.name || r.id.slice(0, 8) }))}</p></div></div>
     ${online ? `<div class="se-new">
       <button class="btn" data-rnew="shell" title="${esc(t("ws.newTerminalTitle"))}">${icon("terminal")}${esc(t("ws.newTerminal"))}</button>

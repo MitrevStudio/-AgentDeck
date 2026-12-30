@@ -432,6 +432,47 @@ function hue(str) {
   for (const c of str) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return h % 360;
 }
+// The hue a project is shown in everywhere. One with running sessions gets a hue apart from the others that run beside
+// it (session-blocks.js) and keeps it: localStorage, which the edge menu and the manager window share.
+const HUES_KEY = "agentdeck.projectHues";
+let projectHues = null;
+function readProjectHues() {
+  if (projectHues) return projectHues;
+  let kept = null;
+  try { kept = JSON.parse(localStorage.getItem(HUES_KEY)); } catch {}
+  projectHues = Object.fromEntries(Object.entries(kept && typeof kept === "object" ? kept : {}).filter(([, h]) => Number.isFinite(h)));
+  return projectHues;
+}
+window.addEventListener("storage", e => { if (e.key === HUES_KEY || e.key === null) projectHues = null; });
+const projectHue = n => (Object.hasOwn(readProjectHues(), n) ? readProjectHues()[n] : hue(n));
+function spreadProjectHues(keys) {
+  const known = readProjectHues(), next = spreadHues(keys, known, hue);
+  if (next === known) return;
+  projectHues = next;
+  try { localStorage.setItem(HUES_KEY, JSON.stringify(next)); } catch {}
+}
+
+// ---------- running sessions by project ----------
+// The blocks of session-blocks.js for these running sessions. projects: the list to name a folder after; nameOf(s): a
+// name of its own, if any (the command centre).
+function getSessionBlocks(running, liveOf, projects, nameOf = () => "") {
+  const blocks = buildSessionBlocks(running, {
+    stateOf: s => { const l = liveOf(s); return isLoading(sessionKey(s), l) ? "busy" : l.status === "waiting" ? "waiting" : liveStatus(l) === "busy" ? "busy" : "idle"; },
+    signOf: s => lastSign(liveOf(s)), startOf: s => liveOf(s).startedAt,
+    placeOf: s => {
+      const p = ownerProject(projects, s.cwdN), name = nameOf(s);
+      const folder = s.cwd.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || s.cwd;
+      return { key: name ? `own:${name}` : p?.n || s.cwdN, name: name || p?.name || folder, node: s.node || "", nodeName: s.nodeName || "" };
+    }
+  });
+  spreadProjectHues(blocks.map(b => b.key));
+  return blocks;
+}
+// Where in its project a session works, when not at its top: "web/src".
+function getFolderInBlock(s, block) {
+  const depth = s.cwdN.startsWith(`${block.key}/`) ? s.cwdN.length - block.key.length - 1 : 0;
+  return depth ? s.cwd.replace(/\\/g, "/").replace(/\/+$/, "").slice(-depth) : "";
+}
 
 // ---------- search ----------
 // Every word must match somewhere; "\" and "/" are interchangeable so pasted Windows paths work.
