@@ -43,7 +43,7 @@ function fakeReader() {
 }
 function fakeOverlay() {
   const e = new EventEmitter();
-  return Object.assign(e, { state: null, show(state) { e.state = state; }, update() {}, hide() { e.state = null; e.emit("hidden"); }, refresh() {}, destroy() {} });
+  return Object.assign(e, { state: null, show(state, data) { e.state = state; e.data = data; }, update() {}, hide() { e.state = null; e.emit("hidden"); }, refresh() {}, destroy() {} });
 }
 const STUBS = {
   [path.join(SRC, "network")]: { fetch: async () => { throw new Error("the test must not reach the network"); } },
@@ -727,6 +727,45 @@ test("setLiveMode: what records or reads ends as it turns on, and every start is
     await v.dispose();
   }
   assert.equal(v.setLiveMode(true), false, "after the shutdown nothing changes");
+});
+
+test("a dictation that cannot record says why on its own panel, where a panel that only vanished said nothing", async () => {
+  const { initVoice } = require("../src/voice/controller");
+  const balloons = [];
+  const v = await initVoice({ balloon: text => balloons.push(text), commands: { orchestrate: async () => ({ ok: true }), onState() {} } });
+  try {
+    const { recorder, overlay } = desk, open = recorder.start;
+    recorder.start = async () => { throw Object.assign(new Error("No microphone found."), { name: "NotFoundError" }); };
+    desk.keys.get("dictate")(); await tick();
+    assert.equal(overlay.state, "error");
+    assert.match(overlay.data.detail, /^No microphone found\./);
+    assert.equal(overlay.data.detail.includes(i18n.t("voice.errors.mic.remoteDesktop")), process.platform === "win32");
+    assert.equal(overlay.data.canRetry, false, "there is no recording to send again");
+    assert.deepEqual(balloons, [], "said once");
+    // Another reason: without the word about Remote Desktop.
+    recorder.start = async () => { throw Object.assign(new Error("The microphone is busy."), { name: "NotReadableError" }); };
+    desk.keys.get("dictate")(); await tick();
+    assert.deepEqual([overlay.state, overlay.data.detail], ["error", "The microphone is busy."]);
+    // Cancelled while the microphone was still opening: nothing is said about it.
+    let fail;
+    recorder.start = () => new Promise((_, no) => { fail = no; });
+    desk.keys.get("dictate")(); await tick();
+    desk.keys.get("cancel")(); fail(new Error("too late")); await tick();
+    assert.equal(overlay.state, null);
+    // A file that could not be written, at the end of a recording.
+    recorder.start = open; recorder.stop = async () => ({ failed: true, error: "The disk is full." });
+    desk.keys.get("dictate")(); await tick(); desk.keys.get("dictate")(); await tick();
+    assert.deepEqual([overlay.state, overlay.data.detail], ["error", "The disk is full."]);
+    // The next one simply starts.
+    recorder.stop = async () => ({ tooShort: true });
+    desk.keys.get("dictate")(); await tick();
+    assert.equal(overlay.state, "listening");
+    desk.keys.get("dictate")(); await tick();
+    assert.equal(overlay.state, null);
+    assert.deepEqual(balloons, []);
+  } finally {
+    await v.dispose();
+  }
 });
 
 (async () => {

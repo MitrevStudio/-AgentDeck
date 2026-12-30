@@ -253,9 +253,15 @@ async function initVoice({ balloon = () => {}, onTrayChanged = () => {}, icon, p
     } catch (e) {
       // Stopped while the microphone was still opening: recordingStopped() has ended it without saying why.
       if (!endRecording(r) && (disposed || !r.stopping)) return;
-      if (owner === r.id) closePanel();
-      balloon(t("voice.balloon.recordStartFailed", { error: e.message }), { iconType: "error" });
+      const remote = e.name === "NotFoundError" && process.platform === "win32" ? ` ${t("voice.errors.mic.remoteDesktop")}` : "";
+      recordingFailed(r, t("voice.overlay.recordStartFailed"), e.message + remote, t("voice.balloon.recordStartFailed", { error: e.message }));
     }
+  }
+  // Said where the user is looking: on the panel this recording opened. A panel that only vanished looked as if the
+  // key did nothing. A balloon when the panel is somebody else's by now.
+  function recordingFailed(r, title, detail, message) {
+    if (owner === r.id && overlay.state) panel("error", { title, detail, canRetry: false }, r.id);
+    else balloon(message, { iconType: "error" });
   }
 
   async function stopRecording() {
@@ -290,8 +296,8 @@ async function initVoice({ balloon = () => {}, onTrayChanged = () => {}, icon, p
     if (!endRecording(r)) return;
     // Nothing to transcribe: the microphone never opened (start() reports why), or the file could not be written.
     if (!result || result.failed) {
-      if (owner === r.id) closePanel();
-      if (result) { store.removeAudio(r.id); balloon(result.error, { iconType: "error" }); }
+      if (result) { store.removeAudio(r.id); recordingFailed(r, t("voice.overlay.recordFailed"), result.error, result.error); }
+      else if (owner === r.id) closePanel();
       return;
     }
     // The WAV is closed properly even when the device vanished, so what was captured is still transcribed.
