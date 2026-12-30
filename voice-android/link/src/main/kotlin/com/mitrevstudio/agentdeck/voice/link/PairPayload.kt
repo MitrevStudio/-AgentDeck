@@ -6,7 +6,7 @@ import java.nio.charset.CharacterCodingException
 
 private const val PREFIX = "AGENTDECK-PAIR:2:"
 private const val MAX_TEXT = 4096
-private const val MAX_COMPUTERS = 6
+private const val MAX_COMPUTERS = 12 // src/mesh/pair-code.js MAX_NODES
 private const val INVITE_BITS = 130
 private const val BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
 private const val CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"

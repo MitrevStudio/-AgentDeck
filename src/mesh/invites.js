@@ -17,10 +17,11 @@ function createInvites({ now = Date.now, ttlMs = INVITE_TTL_MS } = {}) {
   const prune = () => { const t = now(); list = list.filter(x => x.expires > t); };
   // -> { code, expires }. also: the ids of computers the phone that pairs with this invite is meant to reach as well
   // (grants.js) - found again on the invite when it is used.
-  function mint({ also = [] } = {}) {
+  // by: the name of the phone that asked for it ("": a computer did), for the notice when it is used (links.js).
+  function mint({ also = [], by = "" } = {}) {
     prune();
     const code = longToken();
-    const x = { code, tag: inviteTag(code), expires: now() + ttlMs, also: [...also] };
+    const x = { code, tag: inviteTag(code), expires: now() + ttlMs, also: [...also], by };
     list.push(x);
     while (list.length > MAX_INVITES) list.shift();
     return { code, expires: x.expires };

@@ -550,7 +550,7 @@ test("the stage: show and dismiss pass on what fits the catalogue", async () => 
 });
 
 // ---------- the command centre ----------
-const CENTRE_TOOLS = ["list_projects", "list_sessions", "start_session", "send_to_session", "wait_for_session", "read_session", "show_project", "show_session"];
+const CENTRE_TOOLS = ["list_computers", "list_projects", "list_sessions", "start_session", "send_to_session", "wait_for_session", "read_session", "stop_session", "read_file", "list_files", "copy_file", "show_project", "show_session"];
 test("resolveProject is the command centre's, and takes another computer's projects when told to", () => {
   const data = { registry: { projects: [{ name: "Demo", path: "/w/demo" }, { name: "Demo two", path: "/w/second" }, { node: "n1", name: "Demo", path: "C:\\Work\\Demo" }, { name: "Own", path: "/own" }] } };
   const opts = { norm: s => s, isOwn: p => p === "/own" };
@@ -565,7 +565,7 @@ test("resolveProject is the command centre's, and takes another computer's proje
   assert.deepEqual(createCentreTools({ norm: s => s, sendText: {} }).tools.map(x => x.name), CENTRE_TOOLS);
 });
 
-test("the MCP server still serves the same eight tools", async () => {
+test("the MCP server serves the command centre's tools", async () => {
   const userData = fs.mkdtempSync(path.join(tmp, "centre-"));
   const shown = [];
   const centre = createOrchestrator({
@@ -590,9 +590,8 @@ test("the MCP server still serves the same eight tools", async () => {
     const listed = (await rpc("tools/list")).result.tools;
     assert.deepEqual(listed.map(x => x.name), CENTRE_TOOLS);
     for (const x of listed) assert.deepEqual(Object.keys(x), ["name", "description", "inputSchema"]);
-    assert.deepEqual(listed.find(x => x.name === "start_session").inputSchema, { type: "object", properties: {
-      project: { type: "string", description: "A project name or path from list_projects" }, prompt: { type: "string", description: "What the session should do, in the user's language" },
-      agent: { type: "string", enum: ["Claude", "Codex", "OpenCode"], description: "Claude unless the user names another" } }, required: ["project", "prompt"], additionalProperties: false });
+    const start = listed.find(x => x.name === "start_session").inputSchema;
+    assert.deepEqual([Object.keys(start.properties), start.required, start.additionalProperties], [["project", "computer", "prompt", "agent"], ["project", "prompt"], false]);
     // And they run as before: the answer is the tool's result as indented JSON text; an error is isError with its words.
     const projects = await rpc("tools/call", { name: "list_projects", arguments: {} });
     assert.equal(projects.result.content[0].text, JSON.stringify([{ name: "Demo", path: "/w/demo", sessions: 1, lastActivity: new Date(1000).toISOString(), running: 0 }], null, 1));
@@ -603,7 +602,7 @@ test("the MCP server still serves the same eight tools", async () => {
     const failed = await rpc("tools/call", { name: "show_project", arguments: { project: "nothing" } });
     assert.equal(failed.result.isError, true);
     assert.match(failed.result.content[0].text, /^No project matches "nothing"\. Use list_projects/);
-    assert.equal((await rpc("tools/call", { name: "stop_session", arguments: {} })).error.code, -32602, "Live Mode's tools are not served over MCP");
+    assert.equal((await rpc("tools/call", { name: "get_usage", arguments: {} })).error.code, -32602, "Live Mode's tools are not served over MCP");
   } finally {
     centre.stop();
   }

@@ -174,6 +174,19 @@ async function stranger(port) {
     isInvite(await phone.call(selfA.id, "pair.invite"), a);
     isInvite(await phone.call(selfR.id, "pair.invite"), r);
 
+    // What a phone let in is said on the computer; what a computer let in is not.
+    const added = [];
+    a.on("phone-added", x => added.push(x));
+    const byPhone = await phone.call(selfA.id, "pair.invite"), byDesk = a.invite();
+    for (const [name, x] of [["Guest", byPhone], ["Own", byDesk]]) {
+      const p = phoneOf(name);
+      phones.push(p);
+      await p.pairDirect("127.0.0.1", selfA.port, x.code, { key: x.key, id: selfA.id, invite: true });
+      assert.deepEqual(added.map(y => [y.name, y.by]), [["Guest", a.peers().get(phone.id).name]]);
+      a.forget(p.id);
+      await sleep(1100);
+    }
+
     // ---------- an invite works once ----------
     const phone2 = phoneOf("Second");
     phones.push(phone2);

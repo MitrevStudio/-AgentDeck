@@ -79,10 +79,13 @@ async function main() {
           await page.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
           await sleep(80);
         };
+        const typePin = async pin => { for (const d of pin) await tap(`document.querySelector('.lock-screen .pin-key[data-d="${d}"]')`); };
         const shot = async name => fsp.writeFile(path.join(SHOTS, name), Buffer.from((await page.send("Page.captureScreenshot", { format: "png" })).data, "base64"));
 
         // ---------- paired as a user pairs: the pasted text (the second page finds the phone paired: one profile) ----------
-        await until("document.querySelector('details.paste, .tabbar')", "the app started");
+        await until("document.querySelector('details.paste, .tabbar, .lock-screen')", "the app started");
+        if (await has("document.querySelector('.lock-screen')")) await typePin("4821");
+        await until("document.querySelector('details.paste, .tabbar')", "the app open");
         if (await has("document.querySelector('details.paste')")) {
         await tap("document.querySelector('details.paste summary')");
         await until("document.activeElement?.name === 'text'", "paste field focused");
@@ -108,6 +111,22 @@ async function main() {
         await tap("document.querySelector('.invite input[type=checkbox]')");
         await until("!document.querySelector('[data-act=make]').disabled", "ticked again");
         await tap("document.querySelector('[data-act=make]')");
+        // Without the app's lock no device is added: the PIN is set first, then asked for (the second page has it).
+        if (lang === "en") {
+          await until("document.querySelector('.sheet-backdrop [data-v=\"1\"], .sheet-backdrop .btn.primary')", "a PIN is needed first");
+          assert.equal(await has("document.querySelector('.invite-qr')"), false, "no code without a lock");
+          await tap("document.querySelector('.sheet-backdrop [data-v=\"1\"], .sheet-backdrop .btn.primary')");
+          await until("document.querySelector('.lock-settings [data-act=set]')", "the lock's screen");
+          await tap("document.querySelector('.lock-settings [data-act=set]')");
+          await until("document.querySelector('.lock-screen')", "the pad");
+          for (let i = 0; i < 2; i++) { await typePin("4821"); await tap("document.querySelector('.lock-screen [data-act=ok]')"); await sleep(300); }
+          await until("!document.querySelector('.lock-screen') && document.querySelector('.lock-settings [data-act=change]')", "the PIN is set");
+          await tap("document.querySelector('[data-back], header .back, [data-act=back]')");
+          await until("document.querySelector('[data-act=make]')", "back at the code");
+          await tap("document.querySelector('[data-act=make]')");
+        }
+        await until("document.querySelector('.lock-screen')", "the PIN is asked for");
+        await typePin("4821");
         await until("document.querySelector('.invite-qr svg')", "the code drawn", 20000);
         await shot(`invite-live-${lang}-code.png`);
 

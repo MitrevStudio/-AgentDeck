@@ -160,10 +160,11 @@ class PairingTest {
         assertEquals(1, PairPayload.decode(good).computers.size)
         assertEquals("a b", PairPayload.decode(pack(relay, listOf(Raw(2, name = "a\nb".toByteArray())))).computers[0].name)
         assertEquals("2001:db8::1", PairPayload.decode(pack(Raw(1, address = "[2001:db8::1]"), listOf(desk))).relay!!.address)
+        assertEquals(12, PairPayload.decode(pack(relay, List(12) { Raw(10 + it) })).computers.size)
         val bad = listOf(
             "", "hello", good.replace(":2:", ":1:"), good.replace(":2:", ":3:"), "$good=", good + "1", good + "A", good.dropLast(8),
             pack(relay, listOf(desk), tail = byteArrayOf(0)), pack(relay, listOf(desk), flags = 3), pack(null, listOf(desk)),
-            pack(relay, listOf(desk), count = 0), pack(relay, List(7) { Raw(10 + it) }), pack(relay, listOf(desk, desk)),
+            pack(relay, listOf(desk), count = 0), pack(relay, List(13) { Raw(10 + it) }), pack(relay, listOf(desk, desk)),
             pack(relay, listOf(Raw(1, key = 9))), pack(relay, listOf(Raw(9, key = 101))),
             pack(Raw(1, address = "evil/path"), listOf(desk)), pack(Raw(1, address = "user@host"), listOf(desk)), pack(Raw(1, address = ""), listOf(desk)),
             pack(Raw(1, address = "caf\u00e9"), listOf(desk)), pack(Raw(1, address = "192.0.2.10", port = 0), listOf(desk)),

@@ -404,6 +404,8 @@ function createLinks({ dir, defaultName, kind, version, api, log = () => {}, dis
       // A phone is "mobile" with the key it showed; a computer is never "mobile" (peers.js).
       if (web) {
         peers.add({ id, name: String(p.name || "").slice(0, 60), kind: "mobile", key: web.initiator, address: "", port: 0 });
+        // Let in by a phone, not from a computer: said on this one (main.js), so that nobody joins unseen.
+        if (session.invite?.by) out.emit("phone-added", { id, name: String(p.name || "").slice(0, 60) || id.slice(0, 8), by: session.invite.by });
         // The computers the code could not carry (grants.js): this node hands them the phone once it is linked with
         // them - at once for those that are (the ones over what a code holds).
         if (session.invite?.also.length) {
@@ -554,9 +556,9 @@ function createLinks({ dir, defaultName, kind, version, api, log = () => {}, dis
   // over what a code holds (grants.js). Only computers this node is paired with count; the rest is dropped unsaid.
   // A relay holds none: no computer lets it bring anybody in. The answer says which it kept (also), so that whoever
   // makes the code promises only what some node of the code can carry out.
-  function invite({ also = [] } = {}) {
+  function invite({ also = [], by = "" } = {}) {
     const wanted = relayOnly ? [] : [...new Set(Array.isArray(also) ? also.slice(0, 64) : [])].filter(x => typeof x === "string" && ID.test(x) && x !== identity.id && peers.get(x) && peers.get(x).kind !== "mobile");
-    const { code, expires } = invites.mint({ also: wanted });
+    const { code, expires } = invites.mint({ also: wanted, by });
     return { id: identity.id, key: Buffer.from(identity.noise.publicKey).toString("hex"), name: identity.settings.name, kind, code, expires, also: wanted };
   }
   const about = () => ({ id: identity.id, key: Buffer.from(identity.noise.publicKey).toString("hex"), name: identity.settings.name, kind });
@@ -659,7 +661,7 @@ function createLinks({ dir, defaultName, kind, version, api, log = () => {}, dis
     if (method === "pair.invite") {
       if (!p || !(p.control === true || relayOnly)) throw new HostError("notAllowed", "Only a computer or a phone that may control this one can ask it for a pairing code.");
       log(`a pairing invite for a phone, asked by ${p.kind === "mobile" ? "the phone " : ""}${p.name || from.slice(0, 8)}`);
-      return invite({ also: params?.also });
+      return invite({ also: params?.also, by: p.kind === "mobile" ? p.name || from.slice(0, 8) : "" });
     }
     if (!computer || p.control !== true) throw new HostError("notAllowed", "Only a computer that may control this one can make it forget a phone.");
     const target = params?.id;

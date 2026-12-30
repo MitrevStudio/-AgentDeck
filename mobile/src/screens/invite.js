@@ -100,7 +100,11 @@ export function render(el, ctx) {
     if (act !== "make" || busy) return;
     const way = inviteWays(provider.nodes(), provider.routes?.() || []).find(w => w.relay === relay);
     if (!way) return draw();
-    // Whoever holds the phone could let a device of theirs in: with the app's lock set, it is asked for again.
+    // Whoever holds the phone could let a device of theirs in: only with the app's lock set, and it is asked for again.
+    if (!ctx.appLock.state().set) {
+      if (await ctx.confirm(t("invite.needsLock"), t("lock.set"))) ctx.go("lock");
+      return;
+    }
     if (!await ctx.owner()) return;
     busy = true;
     error = "";
