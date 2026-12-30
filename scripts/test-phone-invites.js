@@ -2,7 +2,8 @@
 // peers.revoke, web-client.js): a relay R (relay only), desktops A and B, a resource host H (paired with R only), all
 // on loopback, and "phones" played by web-client.js over `ws`. What this pins:
 //   * A gets one-time invites from itself, from the relay and from B; a host gets one from the relay (relay-only:
-//     any paired computer); a phone, a host asking a desktop, and an unpaired connection get none;
+//     any paired computer or phone); a paired phone gets one from a computer it controls; a host asking a desktop
+//     and an unpaired connection get none;
 //   * encode/decode round trip, and malformed payloads are refused;
 //   * pairAll pairs a phone with the relay and every computer from one payload; the nodes' own codes stay;
 //   * an invite works once, expires, cannot pair a computer (nor be used over TLS);
@@ -42,7 +43,7 @@ const node = (name, { kind = "desktop", relayOnly = false, port = 0, inviteTtlMs
 };
 const phoneOf = (name = "Phone") => createWebClient({ WebSocket, keypair: noise.generateKeypair(), name, version: "test" });
 const isInvite = (x, n) => {
-  assert.deepEqual(Object.keys(x).sort(), ["code", "expires", "id", "key", "kind", "name"]);
+  assert.deepEqual(Object.keys(x).sort(), ["also", "code", "expires", "id", "key", "kind", "name"]);
   assert.equal(x.id, n.self().id);
   assert.equal(x.key, Buffer.from(n.identity().noise.publicKey).toString("hex"), "the node's Noise key");
   assert.match(x.code, /^[0-9A-Z]{4}(-[0-9A-Z]{4}){5}-[0-9A-Z]{2}$/, "a long token");
@@ -118,27 +119,30 @@ async function stranger(port) {
     const bad = [
       "", "hello", text.replace("PAIR:2:", "PAIR:1:"), text.replace("PAIR:2:", "PAIR:3:"), `${text}=`, `${text}1`, `${text}A`, `${raw.slice(0, -1)}${B32[(B32.indexOf(raw.at(-1)) + 1) % 32]}`,
       text.slice(0, -8), pack(payload, { tail: [0] }), pack(payload, { flags: 3 }), pack(payload, { flags: 0 }) /* no relay: then addresses are needed */,
-      pack(payload, { count: 0 }), pack({ ...payload, n: Array(7).fill(0).map(() => entry(own)) }), pack({ ...payload, n: [entry(own), entry(own)] }), pack({ ...payload, n: [entry(own), entry(invR)] }),
+      pack(payload, { count: 0 }), pack({ ...payload, n: Array(pairCode.MAX_NODES + 1).fill(0).map(() => entry(own)) }), pack({ ...payload, n: [entry(own), entry(own)] }), pack({ ...payload, n: [entry(own), entry(invR)] }),
       withR({ a: "evil/path" }), withR({ a: "user@host" }), withR({ a: "" }), withR({ a: "café" }), withR({ p: 0 }),
       withR({ c17: [255, ...Array(16).fill(0)] }) /* more than 130 bits */, withR({ n: "x".repeat(61) }), withR({ nameBytes: [0x41, 0xff] }) /* a name that is not UTF-8 */, withR({ nameBytes: [0x41], n: "AB" }).slice(0, -2) /* cut short */,
       withN({ kind: 4 }), withN({ kind: 2 }) /* says it has an address, has none */, withN({ a: "127.0.0.1", p: 7421, kind: 0 }) /* has one, says none */,
       `AGENTDECK-PAIR:2:${"A".repeat(5000)}`
     ];
     bad.forEach((t, i) => assert.throws(() => pairCode.decode(t), e => e.code === "invalidData", `refused #${i}: ${t.slice(0, 60)}`));
-    for (const p of [{ ...payload, n: [] }, { ...payload, n: Array(7).fill(0).map(() => entry(own)) }, { ...payload, r: { ...payload.r, a: "café.local" } }, { r: null, n: payload.n }, { ...payload, x: 1 }])
+    for (const p of [{ ...payload, n: [] }, { ...payload, n: Array(pairCode.MAX_NODES + 1).fill(0).map(() => entry(own)) }, { ...payload, r: { ...payload.r, a: "café.local" } }, { r: null, n: payload.n }, { ...payload, x: 1 }])
       assert.throws(() => pairCode.encode(p), e => e.code === "invalidData");
     // The size the QR code has to hold: one, two and six computers with ordinary names, a relay with a domain name;
     // the text goes in QR alphanumeric mode as the dialog draws it.
     const qrcode = require("qrcode-generator");
     const version = (t, level) => { const q = qrcode(0, level); q.addData(t, "Alphanumeric"); q.make(); return (q.getModuleCount() - 17) / 4; };
-    const fresh = name => { const kp = noise.generateKeypair(); return { ...entry(a.invite()), id: noise.idOf(kp.publicKey), k: pairCode.hexToKey(Buffer.from(kp.publicKey).toString("hex")), n: name }; };
-    const sizes = [1, 2, 6].map(m => {
+    const fresh = name => { const kp = noise.generateKeypair(); return { ...entry(own), id: noise.idOf(kp.publicKey), k: pairCode.hexToKey(Buffer.from(kp.publicKey).toString("hex")), n: name }; };
+    assert.equal(pairCode.MAX_NODES, 12);
+    const sizes = [1, 2, 6, 12].map(m => {
       const t = pairCode.encode({ r: { ...relayEntry(invR, rPort), a: "relay.example.com", n: "VPS relay" }, n: Array(m).fill(0).map((_, i) => fresh(`DESKTOP-PC${i}`)) });
       return { m, chars: t.length, L: version(t, "L"), M: version(t, "M") };
     });
     const sixText = { length: sizes[2].chars };
     assert.ok(sizes[2].L <= 19 && sizes[2].M <= 22, `relay + 6 computers: QR version ${sizes[2].L} (L) / ${sizes[2].M} (M)`);
     assert.ok(sizes[1].M <= 14, `relay + 2 computers: QR version ${sizes[1].M} (M)`);
+    // Twelve: 125 modules a side at level L - what the scanner's 1080-pixel square is sized for (scan.js).
+    assert.ok(sizes[3].L <= 27, `relay + 12 computers: QR version ${sizes[3].L} (L)`);
     console.log(`  sizes: ${sizes.map(s => `relay + ${s.m}: ${s.chars} chars, version ${s.L} (L) / ${s.M} (M)`).join("; ")}`);
 
     // ---------- a key that is not the one in the payload ----------
@@ -166,8 +170,9 @@ async function stranger(port) {
     assert.deepEqual([a.self().code, b.self().code, r.self().code], [codeA, codeB, codeR], "the nodes' own codes stay");
     const again = await pairCode.pairAll(phone, text);
     assert.ok(again.every(x => x.ok && x.already), "what is paired already is skipped");
-    await assert.rejects(phone.call(selfA.id, "pair.invite"), e => e.code === "notAllowed", "a phone gets no invites");
-    await assert.rejects(phone.call(selfR.id, "pair.invite"), e => e.code === "notAllowed", "not from the relay either");
+    // A paired phone adds another device of its owner's (mobile/src/invite.js): it may ask as a desktop may.
+    isInvite(await phone.call(selfA.id, "pair.invite"), a);
+    isInvite(await phone.call(selfR.id, "pair.invite"), r);
 
     // ---------- an invite works once ----------
     const phone2 = phoneOf("Second");
